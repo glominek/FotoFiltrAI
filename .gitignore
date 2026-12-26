@@ -1,0 +1,9 @@
+build/
+tests/test_core
+*.o
+*.exe
+*.zip
+*.ini
+*.log
+*.jsonl
+*.csv
