@@ -684,38 +684,93 @@ void run_series(WorkflowMode mode, std::vector<MediaFile>& files, const AppConfi
         return;
     }
 
+    if (!is_pano) {
+        // Two-stage Macro Focus-Stack detection:
+        // 1. Cluster consecutive burst shots with near-identical framing anchored to BOTH
+        //    the previous frame and the cluster start (prevents panorama drift and drops no middle frames).
+        // 2. Verify across the ENTIRE cluster that focus genuinely shifts between at least 2 shots.
+        const ULONGLONG max_gap = (sens == Sensitivity::Strict) ? 20000000ULL
+                                : (sens == Sensitivity::Balanced) ? 40000000ULL
+                                                                  : 60000000ULL; // 2s / 4s / 6s
+        size_t start = 0;
+        while (start < shots.size() && !stopped(cb)) {
+            if (!shots[start].ok) { ++start; continue; }
+            size_t end = start + 1;
+            double min_ncc_seen = 1.0;
+            int max_sh_seen = 0;
+            while (end < shots.size() && end - start < 40) {
+                const Shot& anchor = shots[start];
+                const Shot& prev = shots[end - 1];
+                const Shot& cur = shots[end];
+                if (!cur.ok || !same_dir(files[anchor.idx].path, files[cur.idx].path) ||
+                    cur.t < prev.t || (cur.t - prev.t) > max_gap)
+                    break;
+                double asp_a = static_cast<double>(anchor.w) / std::max(1, anchor.h);
+                double asp_p = static_cast<double>(prev.w) / std::max(1, prev.h);
+                double asp_c = static_cast<double>(cur.w) / std::max(1, cur.h);
+                double ncc_prev = 0.0, ncc_anc = 0.0;
+                int sh_prev = 0, sh_anc = 0;
+                if (!is_macro_same_framing(prev.g64.data(), cur.g64.data(), prev.mean_luma, cur.mean_luma, asp_p, asp_c, sens, &ncc_prev, &sh_prev) ||
+                    !is_macro_same_framing(anchor.g64.data(), cur.g64.data(), anchor.mean_luma, cur.mean_luma, asp_a, asp_c, sens, &ncc_anc, &sh_anc))
+                    break;
+                min_ncc_seen = std::min(min_ncc_seen, std::min(ncc_prev, ncc_anc));
+                max_sh_seen = std::max(max_sh_seen, std::max(sh_prev, sh_anc));
+                ++end;
+            }
+            size_t cnt = end - start;
+            if (cnt >= 2) {
+                std::vector<std::array<double, 16>> fmaps;
+                fmaps.reserve(cnt);
+                for (size_t j = start; j < end; ++j) fmaps.push_back(shots[j].foc);
+                double max_ratio = 1.0;
+                int winners = 0;
+                if (is_focus_stack_cluster(fmaps, sens, &max_ratio, &winners)) {
+                    ++groups;
+                    wchar_t sub[64];
+                    swprintf(sub, 64, L"_Serie\\macro_%04d", groups);
+                    std::string label = "macro_" + std::to_string(groups);
+                    std::string score_txt = "shoda " + std::to_string(static_cast<int>(std::round(min_ncc_seen * 100.0))) +
+                                            "%, posun " + std::to_string(max_sh_seen) +
+                                            "/64, ostrost " + fmt1(max_ratio) + "x (" + std::to_string(winners) + " rovin)";
+                    cb.log(label + ": " + std::to_string(cnt) + " fotek — " + score_txt + "\n");
+                    for (size_t j = start; j < end; ++j) {
+                        move_to_subdir(journal, sub, files[shots[j].idx].path, label, score_txt, "Makro focus-stack série");
+                    }
+                }
+            }
+            start = end;
+        }
+        cb.log("\nVytvořeno makro sérií: " + std::to_string(groups) + "\n");
+        return;
+    }
+
     for (size_t start = 0, k = 1; k <= shots.size() && !stopped(cb); ++k) {
         bool link = false;
         if (k < shots.size()) {
             const Shot& a = shots[k - 1];
             const Shot& b = shots[k];
-            if (a.ok && b.ok && (!is_pano || (!a.is_blur && !b.is_blur)) &&
+            if (a.ok && b.ok && !a.is_blur && !b.is_blur &&
                 same_dir(files[a.idx].path, files[b.idx].path) &&
                 b.t >= a.t && (b.t - a.t) <= 80000000ULL &&
                 ((a.w > a.h) == (b.w > b.h)))
             {
-                if (is_pano) {
-                    link = is_panorama_pair(a.g64.data(), b.g64.data());
-                } else {
-                    int sh = 0;
-                    link = (match_gray64(a.g64.data(), b.g64.data(), 8, 8, &sh) >= 0.72) && is_refocused_pair(a.foc, b.foc);
-                }
+                link = is_panorama_pair(a.g64.data(), b.g64.data());
             }
         }
         if (link) continue;
         if (k - start > 1) {
             ++groups;
             wchar_t sub[64];
-            swprintf(sub, 64, L"_Serie\\%ls_%04d", is_pano ? L"panorama" : L"macro", groups);
-            std::string label = std::string(is_pano ? "panorama_" : "macro_") + std::to_string(groups);
+            swprintf(sub, 64, L"_Serie\\panorama_%04d", groups);
+            std::string label = "panorama_" + std::to_string(groups);
             cb.log(label + ": " + std::to_string(k - start) + " fotek\n");
             for (size_t j = start; j < k; ++j) {
-                move_to_subdir(journal, sub, files[shots[j].idx].path, label, "", is_pano ? "Panorama série" : "Makro focus-stack série");
+                move_to_subdir(journal, sub, files[shots[j].idx].path, label, "", "Panorama série");
             }
         }
         start = k;
     }
-    cb.log("\nVytvořeno " + std::string(is_pano ? "panorama" : "makro") + " sérií: " + std::to_string(groups) + "\n");
+    cb.log("\nVytvořeno panorama sérií: " + std::to_string(groups) + "\n");
 }
 
 } // namespace

@@ -616,6 +616,69 @@ double match_gray64(const float* a, const float* b, int rx, int ry, int* shift_o
     return best;
 }
 
+double match_gray64_exact(const float* a, const float* b, int max_shift, int* shift_out) {
+    double best = -1.0;
+    int best_sh = 0;
+    for (int dy = -max_shift; dy <= max_shift; ++dy) {
+        for (int dx = -max_shift; dx <= max_shift; ++dx) {
+            double r = ncc_at(a, b, 64, dx, dy);
+            if (r > best) {
+                best = r;
+                best_sh = std::max(std::abs(dx), std::abs(dy));
+            }
+        }
+    }
+    if (shift_out) *shift_out = best_sh;
+    return best;
+}
+
+bool is_macro_same_framing(
+    const float* a, const float* b,
+    double mean_luma_a, double mean_luma_b,
+    double aspect_a, double aspect_b,
+    Sensitivity sens,
+    double* ncc_out,
+    int* shift_out)
+{
+    if (std::fabs(aspect_a - aspect_b) > 0.04) return false;
+    if (std::fabs(mean_luma_a - mean_luma_b) > 22.0) return false;
+
+    int max_shift = 3;      // <= 4.7% of frame (focus breathing / tiny handheld jitter only)
+    double min_ncc = 0.85;
+    double min_zero = 0.72;
+    if (sens == Sensitivity::Strict) {
+        max_shift = 2;
+        min_ncc = 0.90;
+        min_zero = 0.80;
+    } else if (sens == Sensitivity::Aggressive) {
+        max_shift = 4;
+        min_ncc = 0.80;
+        min_zero = 0.65;
+    }
+
+    int sh = 0;
+    double best_small = match_gray64_exact(a, b, max_shift, &sh);
+    if (ncc_out) *ncc_out = best_small;
+    if (shift_out) *shift_out = sh;
+    if (best_small < min_ncc) return false;
+
+    double zero_ncc = ncc_at(a, b, 64, 0, 0);
+    if (zero_ncc < min_zero) return false;
+
+    // Anti-panorama guard: only needed when near-zero alignment isn't already locked down.
+    // Restrict pan search to shifts <= 24 so overlap remains substantial (>= 60% of frame).
+    if (best_small < 0.94) {
+        int pan_sh = 0;
+        double pan_ncc = match_gray64(a, b, 24, 6, &pan_sh);
+        if (pan_sh >= 6 && pan_ncc > best_small + 0.04) return false;
+        int vpan_sh = 0;
+        double vpan_ncc = match_gray64(a, b, 6, 24, &vpan_sh);
+        if (vpan_sh >= 6 && vpan_ncc > best_small + 0.04) return false;
+    }
+
+    return true;
+}
+
 void compute_focus_map16(const Img& img, std::array<double, 16>& out16) {
     out16.fill(0.0);
     if (!img.valid() || img.w < 16 || img.h < 16) return;
@@ -659,6 +722,72 @@ bool is_refocused_pair(const std::array<double, 16>& a, const std::array<double,
         if (na > nb * 2.2 && a[i] > 20.0) ++down;
     }
     return up >= 1 && down >= 1;
+}
+
+bool is_focus_stack_cluster(
+    const std::vector<std::array<double, 16>>& focus_maps,
+    Sensitivity sens,
+    double* max_ratio_out,
+    int* distinct_winners_out)
+{
+    const size_t m = focus_maps.size();
+    if (m < 2) return false;
+
+    double ratio_thr = 1.85;
+    double min_tile_raw = 18.0;
+    if (sens == Sensitivity::Strict) {
+        ratio_thr = 2.2;
+        min_tile_raw = 24.0;
+    } else if (sens == Sensitivity::Aggressive) {
+        ratio_thr = 1.55;
+        min_tile_raw = 14.0;
+    }
+
+    // Normalize each shot's total Laplacian energy so exposure/contrast changes cannot fake focus shifts.
+    std::vector<double> sums(m, 0.0);
+    std::vector<bool> valid(m, false);
+    for (size_t k = 0; k < m; ++k) {
+        double s = 0.0;
+        for (int t = 0; t < 16; ++t) s += focus_maps[k][t];
+        sums[k] = s;
+        valid[k] = (s >= 120.0);
+    }
+
+    std::vector<int> wins(m, 0);
+    double max_ratio = 1.0;
+
+    for (int t = 0; t < 16; ++t) {
+        double hi_norm = -1.0, lo_norm = 1e9;
+        double hi_raw = 0.0, lo_raw = 1e9;
+        size_t hi_idx = 0;
+        int cnt = 0;
+        for (size_t k = 0; k < m; ++k) {
+            if (!valid[k]) continue;
+            double rval = focus_maps[k][t];
+            double nval = rval / sums[k];
+            if (nval > hi_norm) { hi_norm = nval; hi_raw = rval; hi_idx = k; }
+            if (nval < lo_norm) { lo_norm = nval; lo_raw = rval; }
+            ++cnt;
+        }
+        if (cnt < 2) continue;
+        if (hi_raw < min_tile_raw || hi_norm < 0.03) continue;
+
+        double norm_ratio = hi_norm / std::max(lo_norm, 1e-6);
+        double raw_ratio = hi_raw / std::max(lo_raw, 1e-6);
+        if (norm_ratio > max_ratio) max_ratio = norm_ratio;
+
+        if (norm_ratio >= ratio_thr && raw_ratio >= ratio_thr * 0.85) {
+            wins[hi_idx]++;
+        }
+    }
+
+    int distinct_winners = 0;
+    for (int w : wins) {
+        if (w >= 1) ++distinct_winners;
+    }
+    if (max_ratio_out) *max_ratio_out = max_ratio;
+    if (distinct_winners_out) *distinct_winners_out = distinct_winners;
+    return distinct_winners >= 2;
 }
 
 bool is_panorama_pair(const float* a, const float* b, int* shift_out) {

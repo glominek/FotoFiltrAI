@@ -777,7 +777,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
     HWND hwnd = CreateWindowExW(
         WS_EX_ACCEPTFILES,
         L"FotoFiltrAIWnd",
-        L"FotoFiltr AI v2.0 — Filtrování fotek s lokální AI",
+        L"FotoFiltr AI v2.1 — Filtrování fotek s lokální AI",
         WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT, w, h,
         nullptr, nullptr, hi, nullptr);

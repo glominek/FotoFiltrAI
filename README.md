@@ -1,54 +1,61 @@
-# FotoFiltr AI v2.0 (`FotoFiltrAI.exe`)
+# FotoFiltr AI v2.1 (`FotoFiltrAI.exe`)
 
-Moderní, samostatná Windows aplikace (jeden `.exe` soubor bez nutnosti instalace Pythonu nebo jakýchkoliv DLL) pro přesné filtrování, třídění a čištění fotek a videí ve spolupráci s **lokální AI** (LM Studio, Ollama, llama.cpp, vLLM nebo jakýkoliv OpenAI-kompatibilní server).
+🌐 **English** | [Čeština (CZ)](docs/README.cs.md) | [Español (ES)](docs/README.es.md) | [Русский (RU)](docs/README.ru.md) | [日本語 (JP)](docs/README.ja.md)
 
-## Proč původní `SmazDuplikaty.c` nebyl přesný (hlavní opravy)
+A modern, standalone Windows desktop application (single `.exe` with no Python or external DLL dependencies) for accurate photo & video filtering, sorting, deduplication, and series detection powered by **local AI** (LM Studio, Ollama, llama.cpp, vLLM, or any OpenAI-compatible vision endpoint).
 
-1. **Rozbité parsování odpovědí AI (`strstr`)**
-   - Původní kód hledal `"content"`, `"NOTEXT"` a kategorie pomocí `strstr`. U modelů s uvažováním (`<think>...</think>`) nebo delší odpovědí to často trefilo špatné slovo uvnitř myšlenkového bloku. Navíc vůbec nerozuměl české diakritice (`lidé`, `zvířata`, `účtenka`).
-   - **Nově:** Plnohodnotný JSON parser, automatické odstranění `<think>...</think>` / `reasoning_content`, podpora vypnutí thinking režimu, strukturovaná JSON odpověď se stupněm jistoty (`0–100 %`) a převodem českých synonym i diakritiky.
-2. **Neefektivní obrázky pro AI**
-   - Původní program posílal **nekomprimovaný PNG** ze shell miniatury (`SIIGBF_THUMBNAILONLY`), která měla často jen 256 px (nečitelný text!) a ignorovala EXIF otočení.
-   - **Nově:** Přímé dekódování přes Windows WIC **včetně EXIF rotace** + rychlá komprese do **JPEG** (volitelné rozlišení 512 / 768 / 1024 / 1280 px) — až 15× menší přenos a mnohem čitelnější text.
-3. **Nepřesná detekce rozmazání a pohybové neostrosti**
-   - Původní `sharpness()` používal špatnou stopu kovarianční matice (`2*Cov(dxx,dyy)`), brał 3. nejostřejší dlaždici `v[253]` (jeden hot pixel nebo vodoznak oklamal celý snímek), neměl odhad šumu (vysoké ISO vypadalo „ostře“) a rovné linie budov/žaluzií chybně označoval jako pohybové rozmazání.
-   - **Nově:** Modifikovaný Laplacián (`|dxx| + |dyy|`) + Tenengrad (Sobel) + **Immerkaer odhad šumu**, 92. percentil s váhou na střed obrazu (**ochrana portrétů s bokehem**), a analýza směrové koherence napříč dlaždicemi + **volitelné AI ověření hraničních a označených fotek**.
-4. **Podobné fotky**
-   - Původní pouze 64bit dHash bez tranzitivního seskupování (řetězec `A~B`, `B~C` se rozpadl) a s únikem paměti (`free(s)` chybělo).
-   - **Nově:** Kombinace **pHash (DCT 32×32) + dHash + dHash vnitřního výřezu + 4×4 barevná mapa** + **Union-Find** + ochrana proti jednolitým plochám + **volitelné AI porovnání hraničních dvojic**.
-5. **Expozice a výběr nejlepší fotky**
-   - **Nově:** Plný 256-stupňový histogram + per-channel RGB ořez + detekce high-key/low-key snímků (sníh, noc, silueta) s **AI ověřením**. U sérií (`Vybrat nejlepší`) umí AI porota porovnat **2 až 6 fotek najednou** (ostrost subjektu, otevřené oči, výraz, kompozice).
-6. **Chybějící bezpečnost a přehled**
-   - **Nově:** **Zkušební režim (Dry-Run)**, složka **`_Ke_Kontrole`** pro nejisté výsledky pod nastavenou minimální jistotou, tlačítko **`Vrátit přesuny (Undo)`** podle deníku `_FotoFiltr_log.jsonl`, **tmavá HTML vizuální galerie** (`_FotoFiltr_galerie.html`) s miniaturami, filtry a vyhledáváním, a **CSV report** pro Excel.
-7. **Vláknová bezpečnost a UX**
-   - Původní kód přímo zapisoval do GUI ovládacích prvků z pracovního vlákna (riziko pádu/zamrznutí).
-   - **Nově:** 100% vláknově bezpečná komunikace přes `PostMessageW`, moderní dialog výběru složky, měnitelná velikost okna, Per-Monitor v2 DPI, podpora dlouhých cest (`\\?\`), progress bar s ETA a ukládání nastavení do `FotoFiltrAI.ini`.
+## Key Features
 
-## Rychlý start
+- **Exact Duplicates (`SHA-256`)** — Finds byte-identical photos/videos and moves duplicates safely to the Windows Recycle Bin after confirmation.
+- **Similar Photos** — Combines **pHash (DCT 32×32) + dHash + inner-crop dHash + 4×4 color layout** with **Union-Find** transitive grouping, flat-image protection, and optional AI verification of borderline pairs.
+- **Blur & Motion-Blur Detection** — Modified Laplacian + Tenengrad (Sobel) + **Immerkaer noise estimation** with center-weighted 92nd percentile (protects bokeh portraits) and directional coherence analysis + optional AI confirmation.
+- **Exposure Analysis** — Full 256-bin luminance histogram + per-channel RGB clipping + high-key/low-key protection (snow, night, silhouettes) + optional AI verification.
+- **Pick Best Shot** — Groups burst sequences, scores local sharpness/exposure/dynamic range, and optionally runs a **multi-image AI jury (2–6 photos at once)** to choose the best shot (open eyes, crisp subject, natural expression).
+- **AI Classification (`Text + Topic`)** — Structured JSON replies with `<think>...</think>` stripping, confidence score (`0–100%`), customizable categories, and safe routing of low-confidence results to `_Ke_Kontrole`.
+- **Custom AI Filter** — Filter photos using any natural-language condition (e.g. *"photos with a dog or cat"*, *"receipts"*, *"closed eyes"*).
+- **Series Detection (`Macro Focus Stack` / `Panorama` / `HDR`)**
+  - **Macro Focus Stack (improved in v2.1):** Two-stage burst detection anchored to **both** the previous frame and the cluster start frame. Requires tight, nearly identical framing (small shift `<= 3/64`, high NCC, matching aspect & brightness, anti-panorama pan guard) and verifies across the **entire burst cluster** that focus genuinely shifts across at least 2 different planes. Rejects panoramas, moving subjects, and globally blurred duplicates while keeping complete focus-stack bursts together.
+  - **Panorama:** Detects overlapping horizontal/vertical panning sequences (excluding blurry shots).
+  - **HDR Bracketing:** Groups `Auto` or `3 / 5 / 7` exposure-bracketed shots with distinct brightness steps.
+- **Safety & Reporting**
+  - **Dry-Run Mode** (preview only, nothing moved)
+  - **`_Ke_Kontrole` Review Folder** for low-confidence AI decisions
+  - **Undo Last Session** via `_FotoFiltr_log.jsonl`
+  - **Dark-mode Interactive HTML Gallery** (`_FotoFiltr_galerie.html`) with thumbnails, status filters, and live search
+  - **Excel-friendly UTF-8 CSV Report** (`_FotoFiltr_report.csv`)
 
-1. Spusť lokální AI server (např. **LM Studio** → Developer → Start Server, nebo **Ollama**).
-2. Doporučené modely s podporou obrázků (vision):
-   - **Qwen2.5-VL-7B-Instruct** / **Qwen3-VL** (výborná přesnost i na text v češtině)
-   - **Gemma 3 (4B / 12B)** (skvělý poměr rychlost/kvalita)
-   - **MiniCPM-V / LLaVA / Pixtral** (fungují také přes OpenAI API)
-3. Otevři `FotoFiltrAI.exe`, vyber server (`LM Studio`, `Ollama`, `llama.cpp` nebo `Vlastní URL`), klikni **`Načíst modely`** a pak **`Test AI`**.
-4. Vyber složku (nebo ji přetáhni myší do okna).
-5. Pro první zkoušku nech zaškrtnutý **`Zkušební režim`** — po dokončení se otevře HTML galerie `_FotoFiltr_galerie.html`, kde uvidíš náhled každé fotky, skóre i důvod rozhodnutí AI.
+## Quick Start
 
-## Co znamenají výstupní složky
+1. Start a local AI server (**LM Studio** → Developer → Start Server, **Ollama**, or **llama.cpp**).
+2. Recommended local vision models for **16 GB VRAM / 32 GB RAM**:
+   - **Gemma 4 12B** (`~8 GB`, best overall balance & fast structured JSON)
+   - **Gemma 4 26B A4B (QAT Q4)** (`~14.2 GB`, highest quality MoE that fits 16 GB VRAM)
+   - **Qwen3.5 9B** (`~7 GB`, excellent OCR for receipts/documents & multilingual text)
+   - **Qwen3-VL 8B** (`~6–8 GB`, strong dedicated vision model)
+3. Open `FotoFiltrAI.exe`, pick a server preset (`LM Studio`, `Ollama`, `llama.cpp`, or custom URL), click **`Načíst modely`** (Load Models), then **`Test AI`**.
+4. Select or drag & drop a photo folder into the window.
+5. Keep **`Zkušební režim` (Dry-Run)** checked for your first test — when finished, `_FotoFiltr_galerie.html` opens automatically so you can inspect every decision, score, and AI reason.
 
-- `_Podobne\skupina_0001\...` — seskupené podobné fotky / duplicity
-- `_Rozmazane\rozmazane` a `_Rozmazane\pohybove` — rozmazané fotky
-- `_Expozice\preexponovane` a `_Expozice\podexponovane` — zkažená expozice
-- `_Horsi\<nazev_nejlepsi>\` — horší snímky z vybrané série
-- `_Roztridene\s_textem\<kategorie>` a `_Roztridene\bez_textu\<kategorie>` — roztříděné podle textu a tématu
-- `_Filtr_AI\vyhovuje` — fotky odpovídající tvému vlastnímu popisu
-- `_Serie\macro_xxxx`, `_Serie\panorama_xxxx`, `_Serie\hdr_xxxx` — detekované série
-- `_Ke_Kontrole\...` — nejisté případy (jistota AI < nastavené minimum) pro rychlou ruční kontrolu
+## Output Folders
 
-## Opětovná kompilace (volitelné)
+- `_Podobne\skupina_0001\...` — grouped similar photos
+- `_Rozmazane\rozmazane` / `_Rozmazane\pohybove` — blurry / motion-blurred photos
+- `_Expozice\preexponovane` / `_Expozice\podexponovane` — overexposed / underexposed photos
+- `_Horsi\<best_filename>\` — rejected shots from burst series
+- `_Roztridene\s_textem\<category>` / `_Roztridene\bez_textu\<category>` — classified by readable text & topic
+- `_Filtr_AI\vyhovuje` — photos matching your custom AI prompt
+- `_Serie\macro_xxxx`, `_Serie\panorama_xxxx`, `_Serie\hdr_xxxx` — detected series
+- `_Ke_Kontrole\...` — uncertain results (below minimum AI confidence) for quick manual review
 
-Z Linuxu pomocí `mingw-w64`:
+## Build from Source
+
+On Linux with `mingw-w64`:
 ```bash
+# Run core unit tests
+g++ -std=c++17 -O2 -Wall -Wextra \
+  src/core_json.cpp src/core_vision.cpp src/core_ai_prompts.cpp tests/test_core.cpp \
+  -o tests/test_core && ./tests/test_core
+
+# Cross-compile standalone Windows x64 executable
 ./build.sh
 ```

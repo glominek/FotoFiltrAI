@@ -101,11 +101,33 @@ double compute_local_quality(const Img& img, const SharpnessResult& sharp, const
 // Returns best NCC in [-1, 1] and writes shift magnitude (in 64x64 cells) to shift_out.
 double match_gray64(const float* a, const float* b, int rx, int ry, int* shift_out);
 
+// Exact full-resolution NCC on 64x64 grid over shifts [-max_shift..max_shift].
+// Ideal for verifying near-identical framing (macro focus stacks, brackets).
+double match_gray64_exact(const float* a, const float* b, int max_shift, int* shift_out = nullptr);
+
+// Strict check that two frames have near-identical framing for macro focus-stacking
+// (rejects panoramas, pans, shifted subjects, and large brightness differences).
+bool is_macro_same_framing(
+    const float* a, const float* b,
+    double mean_luma_a, double mean_luma_b,
+    double aspect_a, double aspect_b,
+    Sensitivity sens,
+    double* ncc_out = nullptr,
+    int* shift_out = nullptr);
+
 // Compute 4x4 Laplacian detail map (for macro focus-stacking detection).
 void compute_focus_map16(const Img& img, std::array<double, 16>& out16);
 
-// True if focus clearly shifted from one region to another (macro focus stack).
+// True if focus clearly shifted from one region to another (pairwise check).
 bool is_refocused_pair(const std::array<double, 16>& a, const std::array<double, 16>& b);
+
+// True if a burst cluster of >= 2 near-identical frames genuinely shifts focus across tiles
+// (at least 2 distinct shots each win at least 1 textured tile).
+bool is_focus_stack_cluster(
+    const std::vector<std::array<double, 16>>& focus_maps,
+    Sensitivity sens,
+    double* max_ratio_out = nullptr,
+    int* distinct_winners_out = nullptr);
 
 // True if two frames look like overlapping panorama frames.
 bool is_panorama_pair(const float* a, const float* b, int* shift_out = nullptr);

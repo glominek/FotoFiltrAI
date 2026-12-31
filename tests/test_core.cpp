@@ -279,6 +279,57 @@ int main() {
         std::puts("[OK] DisjointSet + coarse-to-fine NCC");
     }
 
+    // 9. Test macro focus-stacking vs panorama pan vs camera-shake duplicate
+    {
+        // A. Real 3-shot focus stack (same framing, top/mid/bottom sharp in different shots)
+        std::array<double, 16> f0{}, f1{}, f2{};
+        for (int i = 0; i < 16; ++i) { f0[i] = 10.0; f1[i] = 10.0; f2[i] = 10.0; }
+        f0[0] = f0[1] = f0[2] = f0[3] = 220.0;     // top sharp
+        f1[4] = f1[5] = f1[6] = f1[7] = 220.0;     // middle sharp
+        f2[8] = f2[9] = f2[10] = f2[11] = 220.0;   // bottom sharp
+        double ratio = 0.0; int winners = 0;
+        assert(is_focus_stack_cluster({f0, f1, f2}, Sensitivity::Balanced, &ratio, &winners));
+        assert(winners == 3 && ratio > 5.0);
+
+        // B. Sharp + globally shaken duplicate (only shot 0 wins -> NOT a focus stack)
+        std::array<double, 16> g_sharp{}, g_shake{};
+        for (int i = 0; i < 16; ++i) { g_sharp[i] = 180.0; g_shake[i] = 35.0; }
+        int w2 = 0;
+        assert(!is_focus_stack_cluster({g_sharp, g_shake}, Sensitivity::Balanced, nullptr, &w2));
+        assert(w2 <= 1);
+
+        // C. Identical framing with small focus breathing passes is_macro_same_framing
+        Img base = make_synthetic_scene(320, 240);
+        Img same_soft = make_synthetic_scene(320, 240, 2.0);
+        std::array<float, 64 * 64> gb0, gb1;
+        build_gray64(base, gb0);
+        build_gray64(same_soft, gb1);
+        auto m0 = 120.0, m1 = 120.0;
+        double ncc_ok = 0.0; int sh_ok = 0;
+        assert(is_macro_same_framing(gb0.data(), gb1.data(), m0, m1, 320.0/240.0, 320.0/240.0, Sensitivity::Balanced, &ncc_ok, &sh_ok));
+        std::printf("  macro_same: ncc=%.3f shift=%d\n", ncc_ok, sh_ok);
+
+        // D. Panorama pan (horizontal shift ~20% of frame) MUST be rejected as macro
+        Img pano_b = base;
+        int pan_dx = base.w / 5;
+        for (int y = 0; y < base.h; ++y) {
+            for (int x = 0; x < base.w; ++x) {
+                int sx = (x + pan_dx) % base.w;
+                for (int c = 0; c < 4; ++c) {
+                    pano_b.bgra[(y * base.w + x) * 4 + c] = base.bgra[(y * base.w + sx) * 4 + c];
+                }
+            }
+        }
+        std::array<float, 64 * 64> gp;
+        build_gray64(pano_b, gp);
+        assert(!is_macro_same_framing(gb0.data(), gp.data(), m0, m0, 320.0/240.0, 320.0/240.0, Sensitivity::Balanced));
+
+        // E. Exposure bracket (large brightness jump) MUST be rejected as macro
+        assert(!is_macro_same_framing(gb0.data(), gb1.data(), 100.0, 145.0, 320.0/240.0, 320.0/240.0, Sensitivity::Balanced));
+
+        std::puts("[OK] Macro focus-stack cluster vs panorama pan vs camera shake vs HDR");
+    }
+
     std::puts("\nALL TESTS PASSED!");
     return 0;
 }

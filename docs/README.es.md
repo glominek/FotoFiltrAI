@@ -1,0 +1,39 @@
+# FotoFiltr AI v2.1 (`FotoFiltrAI.exe`)
+
+🌐 [English](../README.md) | [Čeština (CZ)](README.cs.md) | **Español (ES)** | [Русский (RU)](README.ru.md) | [日本語 (JP)](README.ja.md)
+
+Aplicación moderna e independiente para Windows (un solo archivo `.exe`, sin Python ni DLL externas) para filtrar, clasificar, deduplicar y agrupar fotos y vídeos mediante **IA local** (LM Studio, Ollama, llama.cpp, vLLM o cualquier servidor compatible con OpenAI).
+
+## Características principales
+
+- **Duplicados exactos (`SHA-256`)** — Encuentra archivos idénticos byte a byte y los envía de forma segura a la Papelera tras confirmación.
+- **Fotos similares** — Combina **pHash (DCT 32×32) + dHash + dHash de recorte central + mapa de color 4×4** con **Union-Find**, protección ante superficies lisas y verificación opcional con IA.
+- **Detección de desenfoque y trepidación** — Laplaciano modificado + Tenengrad (Sobel) + **estimación de ruido Immerkaer**, percentil 92 ponderado al centro (protege retratos con bokeh) y coherencia direccional + verificación opcional con IA.
+- **Análisis de exposición** — Histograma de 256 niveles + recorte RGB por canal + protección high-key/low-key (nieve, noche, siluetas) + verificación opcional con IA.
+- **Elegir la mejor foto** — Agrupa ráfagas, puntúa nitidez/exposición/rango dinámico y opcionalmente usa un **jurado de IA multiimagen (2–6 fotos a la vez)** para elegir la mejor (ojos abiertos, sujeto nítido, expresión natural).
+- **Clasificación IA (`Texto + Tema`)** — Respuestas JSON estructuradas con eliminación de bloques `<think>...</think>`, porcentaje de confianza (`0–100 %`), categorías editables y envío seguro de resultados dudosos a `_Ke_Kontrole`.
+- **Filtro IA personalizado** — Busca fotos según cualquier descripción (p. ej. *"fotos con un perro o gato"*, *"recibos"*).
+- **Detección de series (`Macro Focus Stack` / `Panorama` / `HDR`)**
+  - **Macro Focus Stack (mejorado en v2.1):** Detección en dos fases anclada tanto al fotograma anterior como al inicial. Exige encuadre casi idéntico (desplazamiento `<= 3/64`, alta correlación NCC, mismo brillo y proporción, protección antipanorama) y verifica en **todo el grupo** que el enfoque cambie realmente entre al menos 2 planos. Rechaza panorámicas, objetos en movimiento y duplicados borrosos sin dividir la ráfaga.
+  - **Panorama:** Detecta secuencias panorámicas horizontales o verticales superpuestas.
+  - **HDR:** Agrupa `Auto` o `3 / 5 / 7` fotos con horquillado de exposición.
+- **Seguridad e informes** — **Modo de prueba (Dry-Run)**, carpeta **`_Ke_Kontrole`**, función **Deshacer (Undo)** basada en `_FotoFiltr_log.jsonl`, **galería HTML oscura** (`_FotoFiltr_galerie.html`) y **reporte CSV** (`_FotoFiltr_report.csv`).
+
+## Inicio rápido
+
+1. Inicia tu servidor local de IA (**LM Studio**, **Ollama** o **llama.cpp**).
+2. Modelos de visión recomendados para **16 GB VRAM / 32 GB RAM**:
+   - **Gemma 4 12B** (`~8 GB`, mejor equilibrio velocidad/precisión)
+   - **Gemma 4 26B A4B (QAT Q4)** (`~14,2 GB`, máxima calidad MoE en 16 GB VRAM)
+   - **Qwen3.5 9B** (`~7 GB`, excelente OCR para recibos y documentos)
+   - **Qwen3-VL 8B** (`~6–8 GB`, muy fiable para visión general)
+3. Abre `FotoFiltrAI.exe`, selecciona tu servidor, pulsa **`Načíst modely`** y después **`Test AI`**.
+4. Arrastra tu carpeta de fotos a la ventana.
+5. Activa **`Zkušební režim` (Dry-Run)** para la primera prueba y revisa `_FotoFiltr_galerie.html`.
+
+## Compilar desde el código fuente
+
+En Linux con `mingw-w64`:
+```bash
+./build.sh
+```
