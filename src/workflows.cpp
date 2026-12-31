@@ -76,6 +76,39 @@ bool stopped(const WorkflowCallbacks& cb) {
     return cb.stop_flag && (*cb.stop_flag != 0);
 }
 
+// Language-aware output folder helpers (0 = CZ, 1 = EN)
+std::wstring dir_similar(bool en, int gnum) {
+    wchar_t sub[64];
+    swprintf(sub, 64, en ? L"_Similar\\group_%04d" : L"_Podobne\\skupina_%04d", gnum);
+    return sub;
+}
+std::wstring dir_blurry(bool en, bool motion) {
+    if (en) return motion ? L"_Blurry\\motion" : L"_Blurry\\blurry";
+    return motion ? L"_Rozmazane\\pohybove" : L"_Rozmazane\\rozmazane";
+}
+std::wstring dir_exposure(bool en, bool under) {
+    if (en) return under ? L"_Exposure\\underexposed" : L"_Exposure\\overexposed";
+    return under ? L"_Expozice\\podexponovane" : L"_Expozice\\preexponovane";
+}
+std::wstring dir_review(bool en, const wchar_t* cz_sub, const wchar_t* en_sub) {
+    return std::wstring(en ? L"_Review\\" : L"_Ke_Kontrole\\") + (en ? en_sub : cz_sub);
+}
+std::wstring dir_worse(bool en, const std::wstring& best_stem) {
+    return std::wstring(en ? L"_Worse\\" : L"_Horsi\\") + best_stem;
+}
+std::wstring dir_sorted(bool en, bool has_text, const std::string& category) {
+    if (en) return std::wstring(L"_Sorted\\") + (has_text ? L"with_text\\" : L"no_text\\") + utf8_to_wide(category);
+    return std::wstring(L"_Roztridene\\") + (has_text ? L"s_textem\\" : L"bez_textu\\") + utf8_to_wide(category);
+}
+std::wstring dir_ai_filter(bool en) {
+    return en ? L"_AI_Filter\\matched" : L"_Filtr_AI\\vyhovuje";
+}
+std::wstring dir_series(bool en, const wchar_t* kind, int gnum) {
+    wchar_t sub[64];
+    swprintf(sub, 64, en ? L"_Series\\%ls_%04d" : L"_Serie\\%ls_%04d", kind, gnum);
+    return sub;
+}
+
 // ---------- 1. Exact Duplicates ----------
 void run_exact(std::vector<MediaFile>& files, MoveJournal& journal, const WorkflowCallbacks& cb) {
     std::sort(files.begin(), files.end(), [](const MediaFile& a, const MediaFile& b) {
@@ -178,10 +211,12 @@ void run_exact(std::vector<MediaFile>& files, MoveJournal& journal, const Workfl
     cb.log("Přesunuto do koše: " + std::to_string(deleted) + " z " + std::to_string(dup_pairs.size()) + "\n");
 }
 
-// ---------- 2. Similar Photos (pHash + dHash + Color + Union-Find + optional AI) ----------
+// ---------- 2. Similar Photos (pHash + dHash + Color + Keypoint RANSAC + Union-Find + optional AI) ----------
 void run_similar(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJournal& journal, const WorkflowCallbacks& cb) {
+    bool en = (cfg.language == 1);
     size_t n = files.size();
     std::vector<ImageSig> sigs(n);
+    std::vector<FeatureSet> feats(n);
     std::vector<bool> is_vid(n, false);
     Sensitivity sens = static_cast<Sensitivity>(cfg.sensitivity);
     AiEndpoint ep = endpoint_from_cfg(cfg);
@@ -190,27 +225,48 @@ void run_similar(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJourna
 
     for (size_t i = 0; i < n && !stopped(cb); ++i) {
         cb.progress(static_cast<int>(i + 1), static_cast<int>(n),
-                    "Počítám otisky (pHash/dHash): " + std::to_string(i + 1) + "/" + std::to_string(n) + fmt_eta(t0, static_cast<int>(i + 1), static_cast<int>(n)));
+                    (en ? "Computing fingerprints: " : "Počítám otisky (pHash/dHash + body): ") +
+                    std::to_string(i + 1) + "/" + std::to_string(n) + fmt_eta(t0, static_cast<int>(i + 1), static_cast<int>(n)));
         is_vid[i] = is_video_file(files[i].path);
         Img img = load_image_bgra(files[i].path, 512, true);
-        if (img.valid()) sigs[i] = compute_signature(img);
+        if (img.valid()) {
+            sigs[i] = compute_signature(img);
+            if (!sigs[i].is_flat && !is_vid[i]) {
+                feats[i] = extract_features(img, 320, 220);
+            }
+        }
     }
     if (stopped(cb)) return;
 
     DisjointSet ds(n);
     int ai_checks = 0;
+    int kp_rescued = 0;
     for (size_t i = 0; i < n && !stopped(cb); ++i) {
         if (!sigs[i].valid || sigs[i].is_flat) continue;
         for (size_t j = i + 1; j < n && !stopped(cb); ++j) {
             if (!sigs[j].valid || sigs[j].is_flat || is_vid[i] != is_vid[j]) continue;
             if (ds.find(i) == ds.find(j)) continue;
             SimilarityResult sim = compare_signatures(sigs[i], sigs[j], sens);
+
+            // Keypoint inlier verification for slightly moved subjects on the same background (e.g. caterpillar bursts)
+            if (!sim.is_match && !is_vid[i] && feats[i].valid() && feats[j].valid() && sim.color_diff < 52.0f) {
+                double aspect_ratio = std::max(sigs[i].aspect / sigs[j].aspect, sigs[j].aspect / sigs[i].aspect);
+                if (aspect_ratio <= 1.25) {
+                    RansacTranslation tr = estimate_translation(feats[i], feats[j], 6.0f);
+                    // Only merge small-shift bursts (reject wide panorama pans)
+                    if (tr.ok && tr.shift_frac <= 0.14f && tr.inlier_ratio >= 0.35f) {
+                        sim = compare_signatures(sigs[i], sigs[j], sens, tr.inliers);
+                        if (sim.is_match) ++kp_rescued;
+                    }
+                }
+            }
+
             if (sim.is_match) {
                 ds.unite(i, j);
             } else if (sim.borderline && ai_ok && ai_checks < 250) {
                 ++ai_checks;
                 cb.progress(static_cast<int>(i + 1), static_cast<int>(n),
-                            "AI ověřuje podobnou dvojici #" + std::to_string(ai_checks) + "…");
+                            (en ? "AI verifying pair #" : "AI ověřuje podobnou dvojici #") + std::to_string(ai_checks) + "…");
                 Img im1 = load_image_bgra(files[i].path, ep.jpeg_max_side, true);
                 Img im2 = load_image_bgra(files[j].path, ep.jpeg_max_side, true);
                 if (!im1.valid() || !im2.valid()) continue;
@@ -241,19 +297,21 @@ void run_similar(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJourna
     for (const auto& kv : groups) {
         if (kv.second.size() < 2) continue;
         ++gnum;
-        wchar_t sub[64];
-        swprintf(sub, 64, L"_Podobne\\skupina_%04d", gnum);
-        std::string label = "skupina_" + std::to_string(gnum) + " (" + std::to_string(kv.second.size()) + " ks)";
-        cb.log("Skupina " + std::to_string(gnum) + ": " + std::to_string(kv.second.size()) + " podobných souborů\n");
+        std::wstring sub = dir_similar(en, gnum);
+        std::string label = (en ? "group_" : "skupina_") + std::to_string(gnum) + " (" + std::to_string(kv.second.size()) + (en ? " pcs)" : " ks)");
+        cb.log((en ? "Group " : "Skupina ") + std::to_string(gnum) + ": " + std::to_string(kv.second.size()) +
+               (en ? " similar files\n" : " podobných souborů\n"));
         for (size_t idx : kv.second) {
-            move_to_subdir(journal, sub, files[idx].path, label, "", "Podobná fotka / duplicita", -1, false);
+            move_to_subdir(journal, sub, files[idx].path, label, "", en ? "Similar photo / duplicate" : "Podobná fotka / duplicita", -1, false);
         }
     }
-    cb.log("\nHotovo. Vytvořeno skupin podobných: " + std::to_string(gnum) + " (AI ověření: " + std::to_string(ai_checks) + ")\n");
+    cb.log("\n" + std::string(en ? "Done. Similar groups: " : "Hotovo. Vytvořeno skupin podobných: ") + std::to_string(gnum) +
+           " (keypoint: " + std::to_string(kp_rescued) + ", AI: " + std::to_string(ai_checks) + ")\n");
 }
 
 // ---------- 3. Blur Filter (Local math + optional AI confirmation on flagged/borderline) ----------
 void run_blur(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJournal& journal, const WorkflowCallbacks& cb) {
+    bool en = (cfg.language == 1);
     Sensitivity sens = static_cast<Sensitivity>(cfg.sensitivity);
     AiEndpoint ep = endpoint_from_cfg(cfg);
     bool ai_ok = cfg.use_ai_verify;
@@ -264,48 +322,71 @@ void run_blur(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJournal& 
     for (size_t i = 0; i < n && !stopped(cb); ++i) {
         if (is_video_file(files[i].path)) continue;
         cb.progress(static_cast<int>(i + 1), static_cast<int>(n),
-                    "Kontroluji ostrost: " + std::to_string(i + 1) + "/" + std::to_string(n) + fmt_eta(t0, static_cast<int>(i + 1), static_cast<int>(n)));
+                    (en ? "Checking sharpness: " : "Kontroluji ostrost: ") + std::to_string(i + 1) + "/" + std::to_string(n) + fmt_eta(t0, static_cast<int>(i + 1), static_cast<int>(n)));
 
         Img img = load_image_bgra(files[i].path, 1024, false);
         if (!img.valid()) {
-            record_report_only(journal, "error", "rozmazane", files[i].path, "", "Nepodařilo se dekódovat obrázek");
+            record_report_only(journal, "error", en ? "blurry" : "rozmazane", files[i].path, "", en ? "Failed to decode image" : "Nepodařilo se dekódovat obrázek");
             continue;
         }
-        SharpnessResult sh = analyze_sharpness(img, sens);
+        ExifInfo exif = read_exif_info(files[i].path);
+        SharpnessResult sh = analyze_sharpness(img, sens, &exif);
         if (!sh.valid) {
-            record_report_only(journal, "kept", "preskoceno", files[i].path, "", sh.reason);
+            record_report_only(journal, "kept", en ? "skipped" : "preskoceno", files[i].path, "", sh.reason);
             continue;
         }
 
-        std::string score_txt = "ostrost " + fmt1(sh.score) + (sh.noise_est > 3.0 ? " (šum " + fmt1(sh.noise_est) + ")" : "");
+        std::string score_txt = (en ? "sharp " : "ostrost ") + fmt1(sh.score) +
+                                " (480: " + fmt1(sh.score_half) + ", r=" + fmt1(sh.scale_ratio) + ")" +
+                                (sh.noise_est > 3.0 ? ((en ? " noise " : " šum ") + fmt1(sh.noise_est)) : "") +
+                                (sh.slow_shutter_risk ? " [slow shutter]" : "");
         if (!sh.is_blurry && !sh.is_borderline) {
-            record_report_only(journal, "kept", "ostra", files[i].path, score_txt, sh.reason);
+            record_report_only(journal, "kept", en ? "sharp" : "ostra", files[i].path, score_txt, sh.reason);
             continue;
         }
 
-        // Flagged or borderline -> ask local AI if enabled!
+        // Flagged or borderline -> dual-crop AI verification (full photo + 1:1 512x512 focus crop)
         if (ai_ok) {
             ++ai_calls;
-            std::string b64 = img_to_b64_jpeg(img, ep.jpeg_max_side);
+            std::string b64_full = img_to_b64_jpeg(img, ep.jpeg_max_side);
+            double cx = 0.5, cy = 0.5;
+            find_focus_crop_center(img, cx, cy);
+            Img crop = load_image_crop_1to1(files[i].path, cx, cy, 512);
+            if (!crop.valid()) {
+                crop = extract_focus_crop(img, 512);
+            }
+            std::vector<std::string> payload;
+            payload.push_back(std::move(b64_full));
+            bool dual_crop = false;
+            if (crop.valid()) {
+                std::string b64_crop = img_to_b64_jpeg(crop, 512, std::max(ep.jpeg_quality, 88));
+                if (!b64_crop.empty()) {
+                    payload.push_back(std::move(b64_crop));
+                    dual_crop = true;
+                }
+            }
             std::string reply, err;
-            if (!ai_chat_vision(ep, kSystemJson, make_blur_verify_prompt(sh.score, sh.is_motion_blur), {b64}, reply, err, cb.stop_flag)) {
-                cb.log("AI server nedostupný (" + err + ") — pokračuji lokálně.\n");
+            std::string prompt = make_blur_verify_prompt(sh.score, sh.is_motion_blur, dual_crop, sh.slow_shutter_risk);
+            if (!ai_chat_vision(ep, kSystemJson, prompt, payload, reply, err, cb.stop_flag)) {
+                cb.log((en ? "AI server unavailable (" : "AI server nedostupný (") + err + (en ? ") — continuing locally.\n" : ") — pokračuji lokálně.\n"));
                 ai_ok = false;
             } else {
                 auto br = parse_blur_reply(reply);
                 if (br.ok) {
                     if (!br.is_blurry) {
-                        cb.log("AI zachránilo ostrou/bokeh fotku: " + wide_to_utf8(base_name(files[i].path)) + " — " + br.reason + "\n");
+                        cb.log((en ? "AI kept sharp/bokeh photo: " : "AI zachránilo ostrou/bokeh fotku: ") + wide_to_utf8(base_name(files[i].path)) + " — " + br.reason + "\n");
                         record_report_only(journal, "kept", br.kind, files[i].path, score_txt, "AI: " + br.reason, br.confidence);
                         continue;
                     }
                     if (br.confidence < cfg.min_confidence) {
-                        move_to_subdir(journal, L"_Ke_Kontrole\\rozmazane", files[i].path, "nejiste_rozmazane", score_txt,
-                                       "AI (nízká jistota): " + br.reason, br.confidence, true);
+                        move_to_subdir(journal, dir_review(en, L"rozmazane", L"blurry"), files[i].path,
+                                       en ? "uncertain_blur" : "nejiste_rozmazane", score_txt,
+                                       "AI (low conf): " + br.reason, br.confidence, true);
                         continue;
                     }
-                    std::wstring sub = (br.kind.find("pohyb") != std::string::npos) ? L"_Rozmazane\\pohybove" : L"_Rozmazane\\rozmazane";
-                    cb.log("Rozmazaná (" + std::to_string(br.confidence) + "%): " + wide_to_utf8(base_name(files[i].path)) + " — " + br.reason + "\n");
+                    bool is_motion = (br.kind.find("pohyb") != std::string::npos || br.kind.find("motion") != std::string::npos);
+                    std::wstring sub = dir_blurry(en, is_motion);
+                    cb.log((en ? "Blurry (" : "Rozmazaná (") + std::to_string(br.confidence) + "%): " + wide_to_utf8(base_name(files[i].path)) + " — " + br.reason + "\n");
                     move_to_subdir(journal, sub, files[i].path, br.kind, score_txt, "AI: " + br.reason, br.confidence, false);
                     continue;
                 }
@@ -314,20 +395,24 @@ void run_blur(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJournal& 
 
         // Local-only fallback
         if (sh.is_blurry) {
-            std::wstring sub = sh.is_motion_blur ? L"_Rozmazane\\pohybove" : L"_Rozmazane\\rozmazane";
-            cb.log("Rozmazaná (" + score_txt + "): " + wide_to_utf8(base_name(files[i].path)) + "\n");
-            move_to_subdir(journal, sub, files[i].path, sh.is_motion_blur ? "pohybove" : "rozmazane", score_txt, sh.reason, -1, false);
+            std::wstring sub = dir_blurry(en, sh.is_motion_blur);
+            cb.log((en ? "Blurry (" : "Rozmazaná (") + score_txt + "): " + wide_to_utf8(base_name(files[i].path)) + "\n");
+            move_to_subdir(journal, sub, files[i].path,
+                           sh.is_motion_blur ? (en ? "motion" : "pohybove") : (en ? "blurry" : "rozmazane"),
+                           score_txt, sh.reason, -1, false);
         } else {
-            move_to_subdir(journal, L"_Ke_Kontrole\\rozmazane", files[i].path, "mozna_rozmazana", score_txt, sh.reason, -1, true);
+            move_to_subdir(journal, dir_review(en, L"rozmazane", L"blurry"), files[i].path,
+                           en ? "maybe_blurry" : "mozna_rozmazana", score_txt, sh.reason, -1, true);
         }
     }
-    cb.log("\nHotovo. Rozmazaných: " + std::to_string(journal.moved_count) +
-           ", ke kontrole: " + std::to_string(journal.review_count) +
-           ", AI ověření: " + std::to_string(ai_calls) + "\n");
+    cb.log("\n" + std::string(en ? "Done. Blurry: " : "Hotovo. Rozmazaných: ") + std::to_string(journal.moved_count) +
+           (en ? ", review: " : ", ke kontrole: ") + std::to_string(journal.review_count) +
+           (en ? ", AI verified: " : ", AI ověření: ") + std::to_string(ai_calls) + "\n");
 }
 
 // ---------- 4. Exposure Filter (Histogram + RGB clip + optional AI verification) ----------
 void run_exposure(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJournal& journal, const WorkflowCallbacks& cb) {
+    bool en = (cfg.language == 1);
     Sensitivity sens = static_cast<Sensitivity>(cfg.sensitivity);
     AiEndpoint ep = endpoint_from_cfg(cfg);
     bool ai_ok = cfg.use_ai_verify;
@@ -338,7 +423,7 @@ void run_exposure(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJourn
     for (size_t i = 0; i < n && !stopped(cb); ++i) {
         if (is_video_file(files[i].path)) continue;
         cb.progress(static_cast<int>(i + 1), static_cast<int>(n),
-                    "Kontroluji expozici: " + std::to_string(i + 1) + "/" + std::to_string(n) + fmt_eta(t0, static_cast<int>(i + 1), static_cast<int>(n)));
+                    (en ? "Checking exposure: " : "Kontroluji expozici: ") + std::to_string(i + 1) + "/" + std::to_string(n) + fmt_eta(t0, static_cast<int>(i + 1), static_cast<int>(n)));
 
         Img img = load_image_bgra(files[i].path, 1024, false);
         if (!img.valid()) continue;
@@ -346,9 +431,9 @@ void run_exposure(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJourn
         ExposureResult ex = analyze_exposure(img, &sh, sens);
         if (!ex.valid) continue;
 
-        std::string score_txt = "jas " + fmt1(ex.mean) + ", bíl.clip " + fmt1(ex.over_pct) + "%, tm.clip " + fmt1(ex.under_pct) + "%";
+        std::string score_txt = (en ? "luma " : "jas ") + fmt1(ex.mean) + ", hi.clip " + fmt1(ex.over_pct) + "%, lo.clip " + fmt1(ex.under_pct) + "%";
         if (ex.kind == ExposureKind::Ok) {
-            record_report_only(journal, "kept", "expozice_ok", files[i].path, score_txt, "OK");
+            record_report_only(journal, "kept", "exposure_ok", files[i].path, score_txt, "OK");
             continue;
         }
 
@@ -357,22 +442,22 @@ void run_exposure(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJourn
             std::string b64 = img_to_b64_jpeg(img, ep.jpeg_max_side);
             std::string reply, err;
             if (!ai_chat_vision(ep, kSystemJson, make_exposure_verify_prompt(ex.reason, ex.mean, ex.over_pct, ex.under_pct), {b64}, reply, err, cb.stop_flag)) {
-                cb.log("AI server nedostupný (" + err + ") — pokračuji lokálně.\n");
+                cb.log((en ? "AI server unavailable (" : "AI server nedostupný (") + err + (en ? ") — continuing locally.\n" : ") — pokračuji lokálně.\n"));
                 ai_ok = false;
             } else {
                 auto er = parse_exposure_reply(reply);
                 if (er.ok) {
                     if (!er.is_bad) {
-                        cb.log("AI zachránilo záměrně světlou/tmavou fotku: " + wide_to_utf8(base_name(files[i].path)) + " — " + er.reason + "\n");
+                        cb.log((en ? "AI kept intentional bright/dark photo: " : "AI zachránilo záměrně světlou/tmavou fotku: ") + wide_to_utf8(base_name(files[i].path)) + " — " + er.reason + "\n");
                         record_report_only(journal, "kept", er.kind, files[i].path, score_txt, "AI: " + er.reason, er.confidence);
                         continue;
                     }
                     if (er.confidence < cfg.min_confidence) {
-                        move_to_subdir(journal, L"_Ke_Kontrole\\expozice", files[i].path, er.kind, score_txt, "AI (nízká jistota): " + er.reason, er.confidence, true);
+                        move_to_subdir(journal, dir_review(en, L"expozice", L"exposure"), files[i].path, er.kind, score_txt, "AI (low conf): " + er.reason, er.confidence, true);
                         continue;
                     }
-                    std::wstring sub = (er.kind.find("pod") != std::string::npos) ? L"_Expozice\\podexponovane" : L"_Expozice\\preexponovane";
-                    move_to_subdir(journal, sub, files[i].path, er.kind, score_txt, "AI: " + er.reason, er.confidence, false);
+                    bool is_under = (er.kind.find("pod") != std::string::npos || er.kind.find("under") != std::string::npos);
+                    move_to_subdir(journal, dir_exposure(en, is_under), files[i].path, er.kind, score_txt, "AI: " + er.reason, er.confidence, false);
                     continue;
                 }
             }
@@ -380,20 +465,22 @@ void run_exposure(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJourn
 
         // Local-only fallback
         if (ex.kind == ExposureKind::HighKeyCheck || ex.kind == ExposureKind::LowKeyCheck) {
-            move_to_subdir(journal, L"_Ke_Kontrole\\expozice", files[i].path, "zkontrolovat_ostry_objekt", score_txt, ex.reason, -1, true);
+            move_to_subdir(journal, dir_review(en, L"expozice", L"exposure"), files[i].path,
+                           en ? "check_sharp_subject" : "zkontrolovat_ostry_objekt", score_txt, ex.reason, -1, true);
         } else if (ex.kind == ExposureKind::Overexposed) {
-            move_to_subdir(journal, L"_Expozice\\preexponovane", files[i].path, "preexponovane", score_txt, ex.reason, -1, false);
+            move_to_subdir(journal, dir_exposure(en, false), files[i].path, en ? "overexposed" : "preexponovane", score_txt, ex.reason, -1, false);
         } else {
-            move_to_subdir(journal, L"_Expozice\\podexponovane", files[i].path, "podexponovane", score_txt, ex.reason, -1, false);
+            move_to_subdir(journal, dir_exposure(en, true), files[i].path, en ? "underexposed" : "podexponovane", score_txt, ex.reason, -1, false);
         }
     }
-    cb.log("\nHotovo. Špatná expozice: " + std::to_string(journal.moved_count) +
-           ", ke kontrole: " + std::to_string(journal.review_count) +
-           ", AI ověření: " + std::to_string(ai_calls) + "\n");
+    cb.log("\n" + std::string(en ? "Done. Bad exposure: " : "Hotovo. Špatná expozice: ") + std::to_string(journal.moved_count) +
+           (en ? ", review: " : ", ke kontrole: ") + std::to_string(journal.review_count) +
+           (en ? ", AI verified: " : ", AI ověření: ") + std::to_string(ai_calls) + "\n");
 }
 
 // ---------- 5. Classify (Text + Category + Quality + Confidence routing) ----------
 void run_classify(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJournal& journal, const WorkflowCallbacks& cb) {
+    bool en = (cfg.language == 1);
     auto cats = parse_categories(cfg.categories);
     std::string prompt = make_classify_prompt(cats);
     AiEndpoint ep = endpoint_from_cfg(cfg);
@@ -403,19 +490,19 @@ void run_classify(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJourn
 
     for (size_t i = 0; i < n && !stopped(cb); ++i) {
         cb.progress(static_cast<int>(i + 1), static_cast<int>(n),
-                    "Třídím pomocí AI: " + std::to_string(i + 1) + "/" + std::to_string(n) + fmt_eta(t0, static_cast<int>(i + 1), static_cast<int>(n)));
+                    (en ? "Classifying with AI: " : "Třídím pomocí AI: ") + std::to_string(i + 1) + "/" + std::to_string(n) + fmt_eta(t0, static_cast<int>(i + 1), static_cast<int>(n)));
         Img img = load_image_bgra(files[i].path, ep.jpeg_max_side, true);
         if (!img.valid()) {
-            record_report_only(journal, "error", "trideni", files[i].path, "", "Nelze načíst obrázek");
+            record_report_only(journal, "error", en ? "classify" : "trideni", files[i].path, "", en ? "Cannot load image" : "Nelze načíst obrázek");
             continue;
         }
         std::string b64 = img_to_b64_jpeg(img, ep.jpeg_max_side, ep.jpeg_quality);
         std::string reply, err;
         if (!ai_chat_vision(ep, kSystemJson, prompt, {b64}, reply, err, cb.stop_flag)) {
-            cb.log("Chyba AI (" + wide_to_utf8(base_name(files[i].path)) + "): " + err + "\n");
-            record_report_only(journal, "error", "trideni", files[i].path, "", err);
+            cb.log((en ? "AI error (" : "Chyba AI (") + wide_to_utf8(base_name(files[i].path)) + "): " + err + "\n");
+            record_report_only(journal, "error", en ? "classify" : "trideni", files[i].path, "", err);
             if (++consecutive_errs >= 3) {
-                cb.log("\nZastaveno po 3 po sobě jdoucích chybách AI serveru.\n");
+                cb.log(en ? "\nStopped after 3 consecutive AI server errors.\n" : "\nZastaveno po 3 po sobě jdoucích chybách AI serveru.\n");
                 break;
             }
             continue;
@@ -423,31 +510,34 @@ void run_classify(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJourn
         consecutive_errs = 0;
         auto cls = parse_classify_reply(reply, cats);
         if (!cls.ok) {
-            cb.log("Nerozpoznaná odpověď pro " + wide_to_utf8(base_name(files[i].path)) + ": " + reply.substr(0, 140) + "\n");
-            move_to_subdir(journal, L"_Ke_Kontrole\\trideni", files[i].path, "necititelna_odpoved", "", reply.substr(0, 120), 0, true);
+            cb.log((en ? "Unparsed reply for " : "Nerozpoznaná odpověď pro ") + wide_to_utf8(base_name(files[i].path)) + ": " + reply.substr(0, 140) + "\n");
+            move_to_subdir(journal, dir_review(en, L"trideni", L"sorted"), files[i].path, en ? "unreadable_reply" : "necititelna_odpoved", "", reply.substr(0, 120), 0, true);
             continue;
         }
 
-        std::string score_txt = "kvalita " + std::to_string(cls.quality) + "/10" + (cls.is_blurry ? ", neostrá" : "");
-        std::string label = std::string(cls.has_text ? "s_textem/" : "bez_textu/") + cls.category;
+        std::string score_txt = (en ? "quality " : "kvalita ") + std::to_string(cls.quality) + "/10" + (cls.is_blurry ? (en ? ", blurry" : ", neostrá") : "");
+        std::string label = (en ? (cls.has_text ? "with_text/" : "no_text/") : (cls.has_text ? "s_textem/" : "bez_textu/")) + cls.category;
         if (cls.confidence < cfg.min_confidence) {
-            move_to_subdir(journal, L"_Ke_Kontrole\\trideni", files[i].path, label, score_txt, "Nízká jistota: " + cls.reason, cls.confidence, true);
-            cb.log("? " + wide_to_utf8(base_name(files[i].path)) + " -> _Ke_Kontrole (" + label + ", " + std::to_string(cls.confidence) + "%)\n");
+            move_to_subdir(journal, dir_review(en, L"trideni", L"sorted"), files[i].path, label, score_txt, "Low conf: " + cls.reason, cls.confidence, true);
+            cb.log("? " + wide_to_utf8(base_name(files[i].path)) + " -> " + (en ? "_Review" : "_Ke_Kontrole") + " (" + label + ", " + std::to_string(cls.confidence) + "%)\n");
         } else {
-            std::wstring sub = std::wstring(L"_Roztridene\\") + (cls.has_text ? L"s_textem\\" : L"bez_textu\\") + utf8_to_wide(cls.category);
+            std::wstring sub = dir_sorted(en, cls.has_text, cls.category);
             move_to_subdir(journal, sub, files[i].path, label, score_txt, cls.reason, cls.confidence, false);
             cb.log("✓ " + wide_to_utf8(base_name(files[i].path)) + " -> " + label + " (" + std::to_string(cls.confidence) + "%) " + cls.reason + "\n");
         }
     }
-    cb.log("\nRoztříděno: " + std::to_string(journal.moved_count) + ", ke kontrole: " + std::to_string(journal.review_count) +
-           ", chyby: " + std::to_string(journal.error_count) + "\n");
+    cb.log("\n" + std::string(en ? "Sorted: " : "Roztříděno: ") + std::to_string(journal.moved_count) +
+           (en ? ", review: " : ", ke kontrole: ") + std::to_string(journal.review_count) +
+           (en ? ", errors: " : ", chyby: ") + std::to_string(journal.error_count) + "\n");
 }
 
 // ---------- 6. Custom AI Filter ----------
 void run_custom_filter(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJournal& journal, const WorkflowCallbacks& cb) {
+    bool en = (cfg.language == 1);
     std::string cond = trim(cfg.custom_prompt);
     if (cond.empty()) {
-        cb.log("Zadej nejprve text podmínky pro vlastní AI filtr (např. \"fotky se psem nebo kočkou\").\n");
+        cb.log(en ? "Enter a custom AI filter condition first.\n"
+                  : "Zadej nejprve text podmínky pro vlastní AI filtr (např. \"fotky se psem nebo kočkou\").\n");
         return;
     }
     std::string prompt = make_custom_filter_prompt(cond);
@@ -456,19 +546,19 @@ void run_custom_filter(std::vector<MediaFile>& files, const AppConfig& cfg, Move
     ULONGLONG t0 = GetTickCount64();
     int consecutive_errs = 0;
 
-    cb.log("Vlastní AI filtr: \"" + cond + "\"\n");
+    cb.log((en ? "Custom AI filter: \"" : "Vlastní AI filtr: \"") + cond + "\"\n");
     for (size_t i = 0; i < n && !stopped(cb); ++i) {
         cb.progress(static_cast<int>(i + 1), static_cast<int>(n),
-                    "AI filtruje: " + std::to_string(i + 1) + "/" + std::to_string(n) + fmt_eta(t0, static_cast<int>(i + 1), static_cast<int>(n)));
+                    (en ? "AI filtering: " : "AI filtruje: ") + std::to_string(i + 1) + "/" + std::to_string(n) + fmt_eta(t0, static_cast<int>(i + 1), static_cast<int>(n)));
         Img img = load_image_bgra(files[i].path, ep.jpeg_max_side, true);
         if (!img.valid()) continue;
         std::string b64 = img_to_b64_jpeg(img, ep.jpeg_max_side, ep.jpeg_quality);
         std::string reply, err;
         if (!ai_chat_vision(ep, kSystemJson, prompt, {b64}, reply, err, cb.stop_flag)) {
-            cb.log("Chyba AI (" + wide_to_utf8(base_name(files[i].path)) + "): " + err + "\n");
-            record_report_only(journal, "error", "filtr_ai", files[i].path, "", err);
+            cb.log((en ? "AI error (" : "Chyba AI (") + wide_to_utf8(base_name(files[i].path)) + "): " + err + "\n");
+            record_report_only(journal, "error", en ? "ai_filter" : "filtr_ai", files[i].path, "", err);
             if (++consecutive_errs >= 3) {
-                cb.log("\nZastaveno po 3 po sobě jdoucích chybách AI serveru.\n");
+                cb.log(en ? "\nStopped after 3 consecutive AI server errors.\n" : "\nZastaveno po 3 po sobě jdoucích chybách AI serveru.\n");
                 break;
             }
             continue;
@@ -476,28 +566,33 @@ void run_custom_filter(std::vector<MediaFile>& files, const AppConfig& cfg, Move
         consecutive_errs = 0;
         auto fr = parse_filter_reply(reply);
         if (!fr.ok) {
-            move_to_subdir(journal, L"_Ke_Kontrole\\filtr_ai", files[i].path, "necititelna_odpoved", "", reply.substr(0, 120), 0, true);
+            move_to_subdir(journal, dir_review(en, L"filtr_ai", L"ai_filter"), files[i].path, en ? "unreadable_reply" : "necititelna_odpoved", "", reply.substr(0, 120), 0, true);
             continue;
         }
         if (fr.match && fr.confidence >= cfg.min_confidence) {
-            move_to_subdir(journal, L"_Filtr_AI\\vyhovuje", files[i].path, "vyhovuje", "", fr.reason, fr.confidence, false);
-            cb.log("✓ VYHOVUJE (" + std::to_string(fr.confidence) + "%): " + wide_to_utf8(base_name(files[i].path)) + " — " + fr.reason + "\n");
+            move_to_subdir(journal, dir_ai_filter(en), files[i].path, en ? "matched" : "vyhovuje", "", fr.reason, fr.confidence, false);
+            cb.log((en ? "✓ MATCH (" : "✓ VYHOVUJE (") + std::to_string(fr.confidence) + "%): " + wide_to_utf8(base_name(files[i].path)) + " — " + fr.reason + "\n");
         } else if (fr.match || fr.confidence < cfg.min_confidence) {
-            move_to_subdir(journal, L"_Ke_Kontrole\\filtr_ai", files[i].path, fr.match ? "mozna_vyhovuje" : "nejiste", "", fr.reason, fr.confidence, true);
+            move_to_subdir(journal, dir_review(en, L"filtr_ai", L"ai_filter"), files[i].path,
+                           fr.match ? (en ? "maybe_match" : "mozna_vyhovuje") : (en ? "uncertain" : "nejiste"),
+                           "", fr.reason, fr.confidence, true);
         } else {
-            record_report_only(journal, "kept", "nevyhovuje", files[i].path, "", fr.reason, fr.confidence);
+            record_report_only(journal, "kept", en ? "not_matched" : "nevyhovuje", files[i].path, "", fr.reason, fr.confidence);
         }
     }
-    cb.log("\nVyhovuje: " + std::to_string(journal.moved_count) + ", ke kontrole: " + std::to_string(journal.review_count) +
-           ", nevyhovuje/ponecháno: " + std::to_string(journal.kept_count) + "\n");
+    cb.log("\n" + std::string(en ? "Matched: " : "Vyhovuje: ") + std::to_string(journal.moved_count) +
+           (en ? ", review: " : ", ke kontrole: ") + std::to_string(journal.review_count) +
+           (en ? ", kept: " : ", nevyhovuje/ponecháno: ") + std::to_string(journal.kept_count) + "\n");
 }
 
 // ---------- Shared Shot Data for Series / PickBest ----------
 struct Shot {
     size_t idx = 0;
     ULONGLONG t = 0;
+    ExifInfo exif;
     std::array<float, 64 * 64> g64{};
     std::array<double, 16> foc{};
+    FeatureSet feat;
     double local_q = 0.0;
     double mean_luma = 0.0;
     int w = 0, h = 0;
@@ -505,14 +600,22 @@ struct Shot {
     bool is_blur = false;
 };
 
-std::vector<Shot> load_shots_sorted(const std::vector<MediaFile>& files, bool need_sharp_q, Sensitivity sens, const WorkflowCallbacks& cb) {
+std::vector<Shot> load_shots_sorted(
+    const std::vector<MediaFile>& files,
+    bool need_sharp_q,
+    bool need_features,
+    Sensitivity sens,
+    bool en,
+    const WorkflowCallbacks& cb)
+{
     std::vector<Shot> shots;
     shots.reserve(files.size());
     for (size_t i = 0; i < files.size(); ++i) {
         if (is_video_file(files[i].path)) continue;
         Shot s;
         s.idx = i;
-        s.t = get_capture_time(files[i].path, files[i].write_time);
+        s.exif = read_exif_info(files[i].path);
+        s.t = get_capture_time(files[i].path, files[i].write_time, &s.exif);
         shots.push_back(std::move(s));
     }
     std::sort(shots.begin(), shots.end(), [&](const Shot& a, const Shot& b) {
@@ -527,7 +630,7 @@ std::vector<Shot> load_shots_sorted(const std::vector<MediaFile>& files, bool ne
     ULONGLONG t0 = GetTickCount64();
     for (size_t k = 0; k < shots.size() && !stopped(cb); ++k) {
         cb.progress(static_cast<int>(k + 1), static_cast<int>(shots.size()),
-                    "Analyzuji snímky: " + std::to_string(k + 1) + "/" + std::to_string(shots.size()) + fmt_eta(t0, static_cast<int>(k + 1), static_cast<int>(shots.size())));
+                    (en ? "Analyzing shots: " : "Analyzuji snímky: ") + std::to_string(k + 1) + "/" + std::to_string(shots.size()) + fmt_eta(t0, static_cast<int>(k + 1), static_cast<int>(shots.size())));
         Img img = load_image_bgra(files[shots[k].idx].path, need_sharp_q ? 1024 : 768, false);
         if (!img.valid() || img.w < 64 || img.h < 64) continue;
         build_gray64(img, shots[k].g64);
@@ -538,8 +641,11 @@ std::vector<Shot> load_shots_sorted(const std::vector<MediaFile>& files, bool ne
         shots[k].w = img.w;
         shots[k].h = img.h;
         shots[k].ok = true;
+        if (need_features) {
+            shots[k].feat = extract_features(img, 320, 220);
+        }
         if (need_sharp_q) {
-            auto sh = analyze_sharpness(img, sens);
+            auto sh = analyze_sharpness(img, sens, &shots[k].exif);
             auto ex = analyze_exposure(img, &sh, sens);
             shots[k].is_blur = sh.is_blurry || sh.is_motion_blur;
             shots[k].local_q = compute_local_quality(img, sh, ex);
@@ -554,8 +660,9 @@ bool same_dir(const std::wstring& a, const std::wstring& b) {
 
 // ---------- 7. Pick Best (Burst Grouping + Local Score + Multi-image AI Jury) ----------
 void run_pick_best(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJournal& journal, const WorkflowCallbacks& cb) {
+    bool en = (cfg.language == 1);
     Sensitivity sens = static_cast<Sensitivity>(cfg.sensitivity);
-    auto shots = load_shots_sorted(files, true, sens, cb);
+    auto shots = load_shots_sorted(files, true, false, sens, en, cb);
     if (stopped(cb)) return;
 
     AiEndpoint ep = endpoint_from_cfg(cfg);
@@ -588,7 +695,7 @@ void run_pick_best(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJour
             for (size_t j = start + 1; j < k; ++j) {
                 if (shots[j].local_q > shots[best_j].local_q) best_j = j;
             }
-            std::string ai_note = "Lokální skóre (ostrost + expozice + DR)";
+            std::string ai_note = en ? "Local score (sharpness + exposure + DR)" : "Lokální skóre (ostrost + expozice + DR)";
             int conf = -1;
 
             if (ai_ok && cnt >= 2 && cnt <= 6) {
@@ -600,44 +707,48 @@ void run_pick_best(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJour
                 if (imgs_b64.size() == cnt) {
                     std::string reply, err;
                     cb.progress(static_cast<int>(k), static_cast<int>(shots.size()),
-                                "AI vybírá nejlepší ze skupiny #" + std::to_string(groups) + " (" + std::to_string(cnt) + " fotek)…");
+                                (en ? "AI picking best in burst #" : "AI vybírá nejlepší ze skupiny #") + std::to_string(groups) + " (" + std::to_string(cnt) + ")…");
                     if (ai_chat_vision(ep, kSystemJson, make_best_pick_prompt(cnt), imgs_b64, reply, err, cb.stop_flag)) {
                         auto bp = parse_best_pick_reply(reply, cnt);
                         if (bp.ok && bp.confidence >= 55) {
                             best_j = start + static_cast<size_t>(bp.best_index);
-                            ai_note = "AI porota: " + bp.reason;
+                            ai_note = (en ? "AI jury: " : "AI porota: ") + bp.reason;
                             conf = bp.confidence;
                         }
                     } else {
-                        cb.log("AI vícenásobný obrázek selhal (" + err + ") — používám lokální skóre.\n");
+                        cb.log((en ? "AI multi-image failed (" : "AI vícenásobný obrázek selhal (") + err + (en ? ") — using local score.\n" : ") — používám lokální skóre.\n"));
                         ai_ok = false;
                     }
                 }
             }
 
             std::wstring best_stem = stem_name(files[shots[best_j].idx].path);
-            std::wstring sub = L"_Horsi\\" + best_stem;
-            cb.log("NECHÁM: " + wide_to_utf8(base_name(files[shots[best_j].idx].path)) + " (skóre " + fmt1(shots[best_j].local_q) + ") — " + ai_note + "\n");
-            record_report_only(journal, "kept", "nejlepsi", files[shots[best_j].idx].path, "skóre " + fmt1(shots[best_j].local_q), ai_note, conf);
+            std::wstring sub = dir_worse(en, best_stem);
+            cb.log((en ? "KEEP: " : "NECHÁM: ") + wide_to_utf8(base_name(files[shots[best_j].idx].path)) +
+                   (en ? " (score " : " (skóre ") + fmt1(shots[best_j].local_q) + ") — " + ai_note + "\n");
+            record_report_only(journal, "kept", en ? "best" : "nejlepsi", files[shots[best_j].idx].path,
+                               (en ? "score " : "skóre ") + fmt1(shots[best_j].local_q), ai_note, conf);
 
             for (size_t j = start; j < k; ++j) {
                 if (j == best_j) continue;
-                move_to_subdir(journal, sub, files[shots[j].idx].path, "horsi_z_serie",
-                               "skóre " + fmt1(shots[j].local_q),
-                               "Vybrána jiná fotka: " + wide_to_utf8(base_name(files[shots[best_j].idx].path)), conf, false);
+                move_to_subdir(journal, sub, files[shots[j].idx].path, en ? "worse_in_burst" : "horsi_z_serie",
+                               (en ? "score " : "skóre ") + fmt1(shots[j].local_q),
+                               (en ? "Picked better shot: " : "Vybrána jiná fotka: ") + wide_to_utf8(base_name(files[shots[best_j].idx].path)), conf, false);
             }
         }
         start = k;
     }
-    cb.log("\nSkupin sérií: " + std::to_string(groups) + ", přesunuto horších: " + std::to_string(journal.moved_count) + "\n");
+    cb.log("\n" + std::string(en ? "Burst groups: " : "Skupin sérií: ") + std::to_string(groups) +
+           (en ? ", moved worse: " : ", přesunuto horších: ") + std::to_string(journal.moved_count) + "\n");
 }
 
 // ---------- 8, 9, 10. Macro / Panorama / HDR Series ----------
 void run_series(WorkflowMode mode, std::vector<MediaFile>& files, const AppConfig& cfg, MoveJournal& journal, const WorkflowCallbacks& cb) {
+    bool en = (cfg.language == 1);
     bool is_pano = (mode == WorkflowMode::PanoramaSeries);
     bool is_hdr  = (mode == WorkflowMode::HdrSeries);
     Sensitivity sens = static_cast<Sensitivity>(cfg.sensitivity);
-    auto shots = load_shots_sorted(files, is_pano, sens, cb);
+    auto shots = load_shots_sorted(files, is_pano, is_pano, sens, en, cb);
     if (stopped(cb)) return;
 
     int groups = 0;
@@ -650,29 +761,37 @@ void run_series(WorkflowMode mode, std::vector<MediaFile>& files, const AppConfi
                 const Shot& b = shots[run_end];
                 int sh = 0;
                 if (!a.ok || !b.ok || !same_dir(files[a.idx].path, files[b.idx].path) ||
-                    b.t < a.t || (b.t - a.t) > 60000000ULL || ((a.w > a.h) != (b.w > b.h)) ||
-                    match_gray64(a.g64.data(), b.g64.data(), 8, 8, &sh) < 0.65)
+                    b.t < a.t || (b.t - a.t) > 50000000ULL || ((a.w > a.h) != (b.w > b.h)) ||
+                    match_gray64(a.g64.data(), b.g64.data(), 6, 6, &sh) < 0.78)
                     break;
                 ++run_end;
             }
             size_t len = run_end - k;
             if ((fixed_n == 0 && len >= 3) || (fixed_n > 0 && len >= static_cast<size_t>(fixed_n))) {
                 size_t take = (fixed_n > 0) ? static_cast<size_t>(fixed_n) : len;
-                // Check distinct brightness steps across the bracket
                 std::vector<double> lumas;
-                for (size_t j = k; j < k + take; ++j) lumas.push_back(shots[j].mean_luma);
-                std::sort(lumas.begin(), lumas.end());
-                bool distinct = true;
-                for (size_t j = 1; j < lumas.size(); ++j) {
-                    if (lumas[j] - lumas[j - 1] < 6.0) { distinct = false; break; }
+                std::vector<ExifInfo> exifs;
+                lumas.reserve(take);
+                exifs.reserve(take);
+                for (size_t j = k; j < k + take; ++j) {
+                    lumas.push_back(shots[j].mean_luma);
+                    exifs.push_back(shots[j].exif);
                 }
-                if (distinct) {
+                bool used_exif = false;
+                std::string detail;
+                if (is_hdr_bracket_series(lumas, exifs, &used_exif, &detail)) {
                     ++groups;
-                    wchar_t sub[64];
-                    swprintf(sub, 64, L"_Serie\\hdr_%04d", groups);
-                    std::string label = "hdr_" + std::to_string(groups) + " (" + std::to_string(take) + " ks)";
+                    std::wstring sub = dir_series(en, L"hdr", groups);
+                    std::string label = "hdr_" + std::to_string(groups) + " (" + std::to_string(take) + (en ? " pcs)" : " ks)");
+                    cb.log(label + " — " + detail + "\n");
                     for (size_t j = k; j < k + take; ++j) {
-                        move_to_subdir(journal, sub, files[shots[j].idx].path, label, "jas " + fmt1(shots[j].mean_luma), "HDR bracketing série");
+                        std::string sc = (en ? "luma " : "jas ") + fmt1(shots[j].mean_luma);
+                        if (shots[j].exif.has_exposure_bias) {
+                            char evb[24];
+                            std::snprintf(evb, sizeof(evb), " (%+.1f EV)", shots[j].exif.exposure_bias);
+                            sc += evb;
+                        }
+                        move_to_subdir(journal, sub, files[shots[j].idx].path, label, sc, "HDR bracketing (" + detail + ")");
                     }
                     k += take;
                     continue;
@@ -680,24 +799,26 @@ void run_series(WorkflowMode mode, std::vector<MediaFile>& files, const AppConfi
             }
             ++k;
         }
-        cb.log("\nVytvořeno HDR sérií: " + std::to_string(groups) + "\n");
+        cb.log("\n" + std::string(en ? "HDR series found: " : "Vytvořeno HDR sérií: ") + std::to_string(groups) + "\n");
         return;
     }
 
     if (!is_pano) {
         // Two-stage Macro Focus-Stack detection:
-        // 1. Cluster consecutive burst shots with near-identical framing anchored to BOTH
-        //    the previous frame and the cluster start (prevents panorama drift and drops no middle frames).
-        // 2. Verify across the ENTIRE cluster that focus genuinely shifts between at least 2 shots.
+        // 1. Cluster consecutive burst shots using sub-second EXIF timestamps when available,
+        //    with near-identical framing anchored to BOTH previous frame and cluster start.
+        // 2. Require >= 6 shots and verify across the ENTIRE cluster that focus shifts across >= 2 planes.
         const ULONGLONG max_gap = (sens == Sensitivity::Strict) ? 20000000ULL
                                 : (sens == Sensitivity::Balanced) ? 40000000ULL
                                                                   : 60000000ULL; // 2s / 4s / 6s
+        const size_t min_macro_shots = 6;
         size_t start = 0;
         while (start < shots.size() && !stopped(cb)) {
             if (!shots[start].ok) { ++start; continue; }
             size_t end = start + 1;
             double min_ncc_seen = 1.0;
             int max_sh_seen = 0;
+            bool has_subsec = shots[start].exif.has_subsec;
             while (end < shots.size() && end - start < 40) {
                 const Shot& anchor = shots[start];
                 const Shot& prev = shots[end - 1];
@@ -715,10 +836,11 @@ void run_series(WorkflowMode mode, std::vector<MediaFile>& files, const AppConfi
                     break;
                 min_ncc_seen = std::min(min_ncc_seen, std::min(ncc_prev, ncc_anc));
                 max_sh_seen = std::max(max_sh_seen, std::max(sh_prev, sh_anc));
+                has_subsec = has_subsec || cur.exif.has_subsec;
                 ++end;
             }
             size_t cnt = end - start;
-            if (cnt >= 2) {
+            if (cnt >= min_macro_shots) {
                 std::vector<std::array<double, 16>> fmaps;
                 fmaps.reserve(cnt);
                 for (size_t j = start; j < end; ++j) fmaps.push_back(shots[j].foc);
@@ -726,24 +848,29 @@ void run_series(WorkflowMode mode, std::vector<MediaFile>& files, const AppConfi
                 int winners = 0;
                 if (is_focus_stack_cluster(fmaps, sens, &max_ratio, &winners)) {
                     ++groups;
-                    wchar_t sub[64];
-                    swprintf(sub, 64, L"_Serie\\macro_%04d", groups);
+                    std::wstring sub = dir_series(en, L"macro", groups);
                     std::string label = "macro_" + std::to_string(groups);
-                    std::string score_txt = "shoda " + std::to_string(static_cast<int>(std::round(min_ncc_seen * 100.0))) +
-                                            "%, posun " + std::to_string(max_sh_seen) +
-                                            "/64, ostrost " + fmt1(max_ratio) + "x (" + std::to_string(winners) + " rovin)";
-                    cb.log(label + ": " + std::to_string(cnt) + " fotek — " + score_txt + "\n");
+                    std::string score_txt = (en ? "match " : "shoda ") + std::to_string(static_cast<int>(std::round(min_ncc_seen * 100.0))) +
+                                            (en ? "%, shift " : "%, posun ") + std::to_string(max_sh_seen) +
+                                            (en ? "/64, focus " : "/64, ostrost ") + fmt1(max_ratio) +
+                                            "x (" + std::to_string(winners) + (en ? " planes)" : " rovin)") +
+                                            (has_subsec ? " [ms]" : "");
+                    cb.log(label + ": " + std::to_string(cnt) + (en ? " shots — " : " fotek — ") + score_txt + "\n");
                     for (size_t j = start; j < end; ++j) {
-                        move_to_subdir(journal, sub, files[shots[j].idx].path, label, score_txt, "Makro focus-stack série");
+                        move_to_subdir(journal, sub, files[shots[j].idx].path, label, score_txt, "Macro focus-stack series");
                     }
                 }
             }
             start = end;
         }
-        cb.log("\nVytvořeno makro sérií: " + std::to_string(groups) + "\n");
+        cb.log("\n" + std::string(en ? "Macro series found: " : "Vytvořeno makro sérií: ") + std::to_string(groups) + "\n");
         return;
     }
 
+    // Panorama: require >= 3 overlapping sharp frames with keypoint RANSAC translation consensus
+    // consistently moving in ONE direction (axis + sign locked across the entire sequence).
+    int pan_axis = 0; // 0 = unset, 1 = horizontal, 2 = vertical
+    int pan_sign = 0; // +1 or -1 along dominant axis
     for (size_t start = 0, k = 1; k <= shots.size() && !stopped(cb); ++k) {
         bool link = false;
         if (k < shots.size()) {
@@ -754,23 +881,36 @@ void run_series(WorkflowMode mode, std::vector<MediaFile>& files, const AppConfi
                 b.t >= a.t && (b.t - a.t) <= 80000000ULL &&
                 ((a.w > a.h) == (b.w > b.h)))
             {
-                link = is_panorama_pair(a.g64.data(), b.g64.data());
+                RansacTranslation tr;
+                int sh = 0;
+                if (is_panorama_pair(a.g64.data(), b.g64.data(), &a.feat, &b.feat, &sh, &tr)) {
+                    int cur_axis = (std::fabs(tr.dx) >= std::fabs(tr.dy)) ? 1 : 2;
+                    int cur_sign = (cur_axis == 1) ? (tr.dx >= 0.0f ? 1 : -1) : (tr.dy >= 0.0f ? 1 : -1);
+                    if (pan_axis == 0) {
+                        pan_axis = cur_axis;
+                        pan_sign = cur_sign;
+                        link = true;
+                    } else if (cur_axis == pan_axis && cur_sign == pan_sign) {
+                        link = true;
+                    }
+                }
             }
         }
         if (link) continue;
-        if (k - start > 1) {
+        if (k - start >= 3) {
             ++groups;
-            wchar_t sub[64];
-            swprintf(sub, 64, L"_Serie\\panorama_%04d", groups);
+            std::wstring sub = dir_series(en, L"panorama", groups);
             std::string label = "panorama_" + std::to_string(groups);
-            cb.log(label + ": " + std::to_string(k - start) + " fotek\n");
+            cb.log(label + ": " + std::to_string(k - start) + (en ? " shots\n" : " fotek\n"));
             for (size_t j = start; j < k; ++j) {
-                move_to_subdir(journal, sub, files[shots[j].idx].path, label, "", "Panorama série");
+                move_to_subdir(journal, sub, files[shots[j].idx].path, label, "", "Panorama series (RANSAC verified)");
             }
         }
         start = k;
+        pan_axis = 0;
+        pan_sign = 0;
     }
-    cb.log("\nVytvořeno panorama sérií: " + std::to_string(groups) + "\n");
+    cb.log("\n" + std::string(en ? "Panorama series found: " : "Vytvořeno panorama sérií: ") + std::to_string(groups) + "\n");
 }
 
 } // namespace
@@ -797,6 +937,7 @@ WorkflowSummary run_workflow(
     const AppConfig& cfg,
     const WorkflowCallbacks& cb)
 {
+    bool en = (cfg.language == 1);
     WorkflowSummary sum;
     ULONGLONG t_start = GetTickCount64();
 
@@ -805,16 +946,17 @@ WorkflowSummary run_workflow(
     journal.session_id = make_session_id();
     journal.mode_name = workflow_mode_name(mode);
     journal.dry_run = cfg.dry_run;
+    journal.language = cfg.language;
 
-    cb.log("=== " + journal.mode_name + (cfg.dry_run ? " [ZKUŠEBNÍ REŽIM — nic se nepřesouvá]" : "") + " ===\n");
-    cb.log("Složka: " + wide_to_utf8(root_folder) + "\n");
+    cb.log("=== " + journal.mode_name + (cfg.dry_run ? (en ? " [DRY RUN — no files moved]" : " [ZKUŠEBNÍ REŽIM — nic se nepřesouvá]") : "") + " ===\n");
+    cb.log((en ? "Folder: " : "Složka: ") + wide_to_utf8(root_folder) + "\n");
 
     int scan_errs = 0;
-    cb.progress(0, 1, "Prohledávám složku…");
+    cb.progress(0, 1, en ? "Scanning folder…" : "Prohledávám složku…");
     auto files = scan_media_folder(root_folder, cfg.include_subfolders, scan_errs, cb.stop_flag);
     sum.total_files = static_cast<int>(files.size());
-    cb.log("Nalezeno souborů: " + std::to_string(files.size()) +
-           (scan_errs ? (" (chyb při skenování: " + std::to_string(scan_errs) + ")") : "") + "\n\n");
+    cb.log((en ? "Files found: " : "Nalezeno souborů: ") + std::to_string(files.size()) +
+           (scan_errs ? ((en ? " (scan errors: " : " (chyb při skenování: ") + std::to_string(scan_errs) + ")") : "") + "\n\n");
 
     if (!files.empty() && !stopped(cb)) {
         switch (mode) {
@@ -831,12 +973,11 @@ WorkflowSummary run_workflow(
         }
     }
 
-    if (!journal.entries.empty()) {
+    if (cfg.generate_reports && !journal.entries.empty()) {
         std::wstring html_path;
         if (write_reports(journal, &html_path)) {
             sum.html_report_path = html_path;
-            cb.log("Uložen HTML náhled: " + wide_to_utf8(html_path) + "\n");
-            cb.log("Uložen CSV report: " + wide_to_utf8(root_folder + L"\\_FotoFiltr_report.csv") + "\n");
+            cb.log((en ? "Saved HTML gallery: " : "Uložen HTML náhled: ") + wide_to_utf8(html_path) + "\n");
         }
     }
 
@@ -848,8 +989,8 @@ WorkflowSummary run_workflow(
     sum.errors = journal.error_count + scan_errs;
     sum.elapsed_sec = (GetTickCount64() - t_start) / 1000.0;
 
-    if (sum.stopped) cb.log("\n*** Zastaveno uživatelem. ***\n");
-    cb.progress(1, 1, sum.stopped ? "Zastaveno" : "Hotovo (" + fmt1(sum.elapsed_sec) + " s)");
+    if (sum.stopped) cb.log(en ? "\n*** Stopped by user. ***\n" : "\n*** Zastaveno uživatelem. ***\n");
+    cb.progress(1, 1, (sum.stopped ? (en ? "Stopped" : "Zastaveno") : (en ? "Done (" : "Hotovo (")) + (sum.stopped ? "" : fmt1(sum.elapsed_sec) + " s)"));
     return sum;
 }
 

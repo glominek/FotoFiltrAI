@@ -237,8 +237,9 @@ ImageSig compute_signature(const Img& img) {
     return s;
 }
 
-SimilarityResult compare_signatures(const ImageSig& a, const ImageSig& b, Sensitivity sens) {
+SimilarityResult compare_signatures(const ImageSig& a, const ImageSig& b, Sensitivity sens, int kp_inliers) {
     SimilarityResult res;
+    res.kp_inliers = kp_inliers;
     if (!a.valid || !b.valid || a.is_flat || b.is_flat) return res;
 
     double aspect_ratio = std::max(a.aspect / b.aspect, b.aspect / a.aspect);
@@ -263,50 +264,77 @@ SimilarityResult compare_signatures(const ImageSig& a, const ImageSig& b, Sensit
     double score_d = (ph_s * 0.45 + dh_s * 0.35 + cl_s * 0.20) * 100.0;
     if (aspect_ratio > 1.08) score_d *= 0.90;
     if (gmean > 45.0) score_d *= 0.85;
+    if (kp_inliers >= 12) {
+        score_d += std::min(22.0, (kp_inliers - 10) * 1.1);
+    }
     res.score = static_cast<int>(std::round(std::clamp(score_d, 0.0, 100.0)));
 
     // Thresholds tuned by sensitivity
-    int max_ph = 10, max_dh = 10, min_score = 72, border_score = 56;
-    float max_col = 28.0f;
+    int max_ph = 12, max_dh = 13, min_score = 68, border_score = 52;
+    float max_col = 34.0f;
+    int min_kp_match = 18, min_kp_border = 10;
     if (sens == Sensitivity::Strict) {
-        max_ph = 6; max_dh = 6; max_col = 18.0f; min_score = 82; border_score = 68;
+        max_ph = 8; max_dh = 8; max_col = 22.0f; min_score = 78; border_score = 64;
+        min_kp_match = 26; min_kp_border = 14;
     } else if (sens == Sensitivity::Aggressive) {
-        max_ph = 14; max_dh = 14; max_col = 38.0f; min_score = 64; border_score = 50;
+        max_ph = 16; max_dh = 16; max_col = 42.0f; min_score = 60; border_score = 46;
+        min_kp_match = 12; min_kp_border = 7;
     }
 
     bool strong_same = (res.phash_dist <= max_ph && res.dhash_dist <= max_dh && res.color_diff <= max_col && aspect_ratio <= 1.08);
     bool crop_same   = (res.phash_dist <= max_ph + 2 && res.crop_dist <= max_dh - 1 && res.color_diff <= max_col + 6.0f && aspect_ratio <= 1.18);
     bool score_match = (res.score >= min_score && res.phash_dist <= max_ph + 3 && res.color_diff <= max_col + 8.0f);
+    // Moved subject on identical background (e.g. caterpillar burst): strong keypoint consensus rescues higher hash distance.
+    bool kp_match    = (kp_inliers >= min_kp_match && res.phash_dist <= max_ph + 14 && res.color_diff <= max_col + 16.0f && aspect_ratio <= 1.15);
 
-    if (strong_same || crop_same || score_match) {
+    if (strong_same || crop_same || score_match || kp_match) {
         res.is_match = true;
-    } else if (res.score >= border_score && res.phash_dist <= max_ph + 6 && res.color_diff <= 48.0f) {
+    } else if ((res.score >= border_score && res.phash_dist <= max_ph + 6 && res.color_diff <= 48.0f) ||
+               (kp_inliers >= min_kp_border && res.phash_dist <= max_ph + 16 && res.color_diff <= 50.0f)) {
         res.borderline = true;
     }
     return res;
 }
 
-SharpnessResult analyze_sharpness(const Img& img, Sensitivity sens) {
-    SharpnessResult out;
-    if (!img.valid() || img.w < 48 || img.h < 48) return out;
+namespace {
 
-    // Standardize to <= 960px long side so scores are comparable across camera resolutions
-    int gw = 0, gh = 0;
-    std::vector<float> g;
-    build_gray_work(img, 960, gw, gh, g);
-    if (gw < 48 || gh < 48) return out;
+struct ScaleMetrics {
+    double score = 0.0;
+    double subject_score = 0.0;
+    double top_score = 0.0;
+    double noise_est = 0.0;
+    double motion_coherence = 0.0;
+    double angle_conc = 0.0;
+    double best_cx = 0.5;
+    double best_cy = 0.5;
+    size_t textured_tiles = 0;
+    bool valid = false;
+};
 
-    // Check overall dynamic range (flat solid image cannot be judged sharp/blurry)
-    float lo = 255.0f, hi = 0.0f;
-    for (float v : g) { if (v < lo) lo = v; if (v > hi) hi = v; }
-    if (hi - lo < 22.0f) {
-        out.reason = "Nízký kontrast (jednolitá plocha)";
-        return out;
+void downsample_gray_half(const std::vector<float>& src, int sw, int sh, int& dw, int& dh, std::vector<float>& dst) {
+    dw = std::max(1, sw / 2);
+    dh = std::max(1, sh / 2);
+    dst.resize(static_cast<size_t>(dw) * dh);
+    for (int y = 0; y < dh; ++y) {
+        int y0 = y * 2;
+        int y1 = std::min(sh - 1, y0 + 1);
+        for (int x = 0; x < dw; ++x) {
+            int x0 = x * 2;
+            int x1 = std::min(sw - 1, x0 + 1);
+            dst[static_cast<size_t>(y) * dw + x] = 0.25f * (
+                src[static_cast<size_t>(y0) * sw + x0] +
+                src[static_cast<size_t>(y0) * sw + x1] +
+                src[static_cast<size_t>(y1) * sw + x0] +
+                src[static_cast<size_t>(y1) * sw + x1]);
+        }
     }
+}
+
+ScaleMetrics compute_scale_metrics(const std::vector<float>& g, int gw, int gh, int kGrid = 12) {
+    ScaleMetrics m;
+    if (gw < 24 || gh < 24) return m;
 
     // Step 1: Immerkaer noise estimate using 3x3 high-pass mask per tile; take 15th percentile
-    // Mask: [ 1 -2  1; -2  4 -2;  1 -2  1 ] -> sigma ~ (sqrt(pi/2) / (6*N)) * sum(|conv|)
-    const int kGrid = 12;
     std::vector<double> tile_noise;
     tile_noise.reserve(kGrid * kGrid);
     for (int ty = 0; ty < kGrid; ++ty) {
@@ -332,15 +360,17 @@ SharpnessResult analyze_sharpness(const Img& img, Sensitivity sens) {
     }
     std::sort(tile_noise.begin(), tile_noise.end());
     double noise_est = percentile_from_sorted(tile_noise, 0.15);
-    out.noise_est = noise_est;
+    m.noise_est = noise_est;
 
     // Step 2: Tile-wise Modified Laplacian (|dxx| + |dyy|), Tenengrad (Sobel), and Structure Tensor
     std::vector<double> all_scores;
     std::vector<double> center_scores;
     std::vector<double> cohs;
+    all_scores.reserve(kGrid * kGrid);
+    center_scores.reserve(kGrid * kGrid);
     double sum_cos2 = 0.0, sum_sin2 = 0.0, angle_w_sum = 0.0;
+    double best_weighted = -1.0;
 
-    // Suppress pure sensor noise contribution (heuristic scaling)
     double noise_ml_floor = noise_est * 3.8;
     double noise_ten_floor = noise_est * noise_est * 24.0;
 
@@ -358,12 +388,10 @@ SharpnessResult analyze_sharpness(const Img& img, Sensitivity sens) {
             for (int y = y0; y < y1; ++y) {
                 for (int x = x0; x < x1; ++x) {
                     const float* c = &g[static_cast<size_t>(y) * gw + x];
-                    // Modified Laplacian (never cancels diagonal edges!)
                     double dxx = std::fabs(2.0 * c[0] - c[-1] - c[1]);
                     double dyy = std::fabs(2.0 * c[0] - c[-gw] - c[gw]);
                     double ml = dxx + dyy;
 
-                    // Sobel gradients
                     double gx = (c[-gw + 1] + 2.0 * c[1] + c[gw + 1]) - (c[-gw - 1] + 2.0 * c[-1] + c[gw - 1]);
                     double gy = (c[gw - 1] + 2.0 * c[gw] + c[gw + 1]) - (c[-gw - 1] + 2.0 * c[-gw] + c[-gw + 1]);
                     gx *= 0.25; gy *= 0.25;
@@ -386,14 +414,23 @@ SharpnessResult analyze_sharpness(const Img& img, Sensitivity sens) {
             double mean_ml = std::max(0.0, sum_ml / cnt - noise_ml_floor);
             double mean_ten = std::max(0.0, sum_ten / cnt - noise_ten_floor);
 
-            // Combined score: balances fine crisp edges (ML) with gradient strength (sqrt(Ten)),
-            // mildly normalized against extreme contrast spikes while still rewarding real crispness.
             double tscore = mean_ml * 1.8 + std::sqrt(mean_ten) * 1.4;
-            if (tile_std < 3.0) tscore = 0.0; // flat background tile
+            if (tile_std < 3.0) tscore = 0.0;
 
             all_scores.push_back(tscore);
             bool in_center = (tx >= 2 && tx < kGrid - 2 && ty >= 2 && ty < kGrid - 2);
             if (in_center) center_scores.push_back(tscore);
+
+            // Track sharpest tile center with mild center preference for 1:1 AI crops
+            double cx = (x0 + x1) * 0.5 / gw;
+            double cy = (y0 + y1) * 0.5 / gh;
+            double center_dist2 = (cx - 0.5) * (cx - 0.5) + (cy - 0.5) * (cy - 0.5);
+            double center_w = 1.0 - 0.45 * std::min(1.0, center_dist2 * 3.0);
+            if (tile_std >= 5.0 && tscore * center_w > best_weighted) {
+                best_weighted = tscore * center_w;
+                m.best_cx = cx;
+                m.best_cy = cy;
+            }
 
             // Structure tensor coherence for motion blur detection on textured tiles
             if (tile_std > 7.0 && mean_ten > 18.0) {
@@ -403,7 +440,6 @@ SharpnessResult analyze_sharpness(const Img& img, Sensitivity sens) {
                 double lam2 = 0.5 * (jxx + jyy - root);
                 double coh = (lam1 + lam2 > 1e-6) ? (lam1 - lam2) / (lam1 + lam2) : 0.0;
                 cohs.push_back(coh);
-                // Double-angle orientation vector for checking if ALL tiles smear in ONE direction
                 double w = mean_ten * coh;
                 double denom = root + 1e-9;
                 sum_cos2 += w * (diff / denom);
@@ -413,39 +449,130 @@ SharpnessResult analyze_sharpness(const Img& img, Sensitivity sens) {
         }
     }
 
-    if (all_scores.empty()) return out;
+    if (all_scores.empty()) return m;
     std::sort(all_scores.begin(), all_scores.end());
     std::sort(center_scores.begin(), center_scores.end());
     std::sort(cohs.begin(), cohs.end());
 
-    // Use 92nd percentile (NOT single hottest tile) so dust/watermarks/noise can't fake sharpness!
-    out.top_score = percentile_from_sorted(all_scores, 0.92);
-    out.subject_score = center_scores.empty() ? out.top_score : percentile_from_sorted(center_scores, 0.90);
-    // Bokeh-friendly: if subject (center) is crisp, background blur is fine!
-    double blended = std::max(out.subject_score, out.top_score * 0.88);
-    out.score = blended;
+    m.top_score = percentile_from_sorted(all_scores, 0.92);
+    m.subject_score = center_scores.empty() ? m.top_score : percentile_from_sorted(center_scores, 0.90);
+    m.score = std::max(m.subject_score, m.top_score * 0.88);
+    m.motion_coherence = cohs.empty() ? 0.0 : percentile_from_sorted(cohs, 0.65);
+    m.angle_conc = (angle_w_sum > 1e-6) ? std::sqrt(sum_cos2 * sum_cos2 + sum_sin2 * sum_sin2) / angle_w_sum : 0.0;
+    m.textured_tiles = cohs.size();
+    m.valid = true;
+    return m;
+}
 
-    out.motion_coherence = cohs.empty() ? 0.0 : percentile_from_sorted(cohs, 0.65);
-    out.angle_conc = (angle_w_sum > 1e-6) ? std::sqrt(sum_cos2 * sum_cos2 + sum_sin2 * sum_sin2) / angle_w_sum : 0.0;
+} // namespace
 
-    // Thresholds tuned against Modified Laplacian + Tenengrad scale at 960px normalized size.
-    // Borderline items are always sent to local AI when "AI ověření" is enabled.
-    double blur_thr = 20.0, border_thr = 30.0;
-    double motion_score_cap = 75.0;
-    if (sens == Sensitivity::Strict) {
-        blur_thr = 14.0; border_thr = 24.0; motion_score_cap = 55.0;
-    } else if (sens == Sensitivity::Aggressive) {
-        blur_thr = 25.0; border_thr = 38.0; motion_score_cap = 95.0;
+SharpnessResult analyze_sharpness(const Img& img, Sensitivity sens, const ExifInfo* exif) {
+    SharpnessResult out;
+    if (!img.valid() || img.w < 48 || img.h < 48) return out;
+
+    // Scale 1: <= 960px long side
+    int gw = 0, gh = 0;
+    std::vector<float> g;
+    build_gray_work(img, 960, gw, gh, g);
+    if (gw < 48 || gh < 48) return out;
+
+    // Check overall dynamic range (flat solid image cannot be judged sharp/blurry)
+    float lo = 255.0f, hi = 0.0f;
+    for (float v : g) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    if (hi - lo < 22.0f) {
+        out.reason = "Nízký kontrast (jednolitá plocha)";
+        return out;
     }
 
-    // Real camera-shake motion blur smears detail along ONE axis across the frame while leaving
-    // orthogonal edges softer than razor-sharp architecture (like blinds at score 150-250+).
-    bool motion_hit = (cohs.size() >= 10 && out.motion_coherence > 0.78 && out.angle_conc > 0.72 && out.score < motion_score_cap);
+    ScaleMetrics m960 = compute_scale_metrics(g, gw, gh, 12);
+    if (!m960.valid) return out;
+
+    // Scale 2: 2x pyramid half-scale (480px when long side == 960px)
+    int gw2 = 0, gh2 = 0;
+    std::vector<float> g2;
+    downsample_gray_half(g, gw, gh, gw2, gh2, g2);
+    ScaleMetrics m480 = compute_scale_metrics(g2, gw2, gh2, 12);
+
+    out.score = m960.score;
+    out.score_half = m480.valid ? m480.score : m960.score;
+    out.scale_ratio = (m480.valid && m480.score > 1e-3) ? (m960.score / m480.score) : 1.0;
+    out.subject_score = m960.subject_score;
+    out.top_score = m960.top_score;
+    out.noise_est = m960.noise_est;
+    out.motion_coherence = m960.motion_coherence;
+    out.angle_conc = m960.angle_conc;
+
+    // EXIF slow-shutter soft prior: t > 1 / (focal * 1.5) without flash
+    if (exif && exif->has_exposure_time && exif->has_focal_length &&
+        exif->exposure_time > 0.0 && exif->focal_length > 1.0 &&
+        !(exif->has_flash && exif->flash_fired))
+    {
+        double safe_shutter = 1.0 / (exif->focal_length * 1.5);
+        if (exif->exposure_time > safe_shutter) {
+            out.slow_shutter_risk = true;
+        }
+    }
+
+    // Thresholds tuned against Modified Laplacian + Tenengrad scale at 960px normalized size.
+    double blur_thr = 28.0, border_thr = 45.0;
+    double motion_score_cap = 125.0;
+    double motion_coh_thr = 0.72, motion_ang_thr = 0.62;
+    double smeared_ratio_thr = 0.56;
+    if (sens == Sensitivity::Strict) {
+        blur_thr = 20.0; border_thr = 34.0; motion_score_cap = 95.0;
+        motion_coh_thr = 0.78; motion_ang_thr = 0.68; smeared_ratio_thr = 0.48;
+    } else if (sens == Sensitivity::Aggressive) {
+        blur_thr = 34.0; border_thr = 55.0; motion_score_cap = 145.0;
+        motion_coh_thr = 0.66; motion_ang_thr = 0.56; smeared_ratio_thr = 0.64;
+    }
+
+    // Slow-shutter soft prior widens the AI-verification band without blindly marking sharp photos blurry.
+    double ai_border_thr = out.slow_shutter_risk ? (border_thr * 1.40) : border_thr;
+    double ai_coh_thr = out.slow_shutter_risk ? (motion_coh_thr - 0.06) : motion_coh_thr;
+    double ai_ang_thr = out.slow_shutter_risk ? (motion_ang_thr - 0.06) : motion_ang_thr;
+
+    // 1. Classic directional motion blur: high coherence + aligned angles across frame below sharp-line cap.
+    bool classic_motion = (m960.textured_tiles >= 8 &&
+                           out.motion_coherence > motion_coh_thr &&
+                           out.angle_conc > motion_ang_thr &&
+                           out.score < motion_score_cap);
+
+    // 2. Multi-scale smeared grass / high-contrast motion blur:
+    //    Smearing drops fine-scale (960px) energy relative to half-scale (480px) while keeping
+    //    strong anisotropic coherence across textured tiles. Razor-sharp straight architecture/blinds
+    //    keep a higher 960/480 ratio (or score above architectural protection cap) and stay protected.
+    bool is_razor_arch = (out.score >= 165.0 && out.scale_ratio >= 0.50);
+    bool smeared_motion = (!is_razor_arch &&
+                           m480.valid &&
+                           m960.textured_tiles >= 6 &&
+                           out.motion_coherence > ai_coh_thr &&
+                           out.angle_conc > ai_ang_thr &&
+                           out.scale_ratio < smeared_ratio_thr &&
+                           out.score < motion_score_cap * 1.35);
+
+    // 2b. Perpendicular motion-smeared texture (e.g. vertical grass smeared horizontally):
+    //     Per-tile coherence can drop toward isotropic while global angle concentration stays very high,
+    //     fine-scale (960px) sharpness drops below half-scale (480px), and overall score falls into soft band.
+    bool perp_smear = (!is_razor_arch &&
+                       m480.valid &&
+                       m960.textured_tiles >= 8 &&
+                       out.angle_conc > 0.82 &&
+                       out.scale_ratio < 0.90 &&
+                       out.score < border_thr * 1.15);
+
+    // 3. Soft-prior mild shake check: slow shutter + moderate directional alignment -> send to AI.
+    bool exif_shake_borderline = (out.slow_shutter_risk && !is_razor_arch &&
+                                  m960.textured_tiles >= 6 &&
+                                  out.motion_coherence > ai_coh_thr &&
+                                  out.angle_conc > ai_ang_thr &&
+                                  out.score < motion_score_cap * 1.25);
+
+    bool motion_hit = classic_motion || smeared_motion || perp_smear;
 
     out.valid = true;
     if (motion_hit) {
         out.is_motion_blur = true;
-        if (out.score < blur_thr * 1.4) {
+        if (out.score < blur_thr * 1.4 || (smeared_motion && out.scale_ratio < smeared_ratio_thr * 0.78)) {
             out.is_blurry = true;
             out.reason = "Pohybové rozmazání (jednosměrná neostrost)";
         } else {
@@ -455,11 +582,50 @@ SharpnessResult analyze_sharpness(const Img& img, Sensitivity sens) {
     } else if (out.score < blur_thr) {
         out.is_blurry = true;
         out.reason = "Nízká ostrost (pravděpodobně rozmazaná)";
-    } else if (out.score < border_thr) {
+    } else if (exif_shake_borderline) {
         out.is_borderline = true;
-        out.reason = "Hraniční ostrost (bokeh / měkké světlo / mírná neostrost)";
+        out.reason = "Delší závěrka + směrová struktura (doporučeno AI ověření)";
+    } else if (out.score < ai_border_thr) {
+        out.is_borderline = true;
+        out.reason = out.slow_shutter_risk
+            ? "Delší závěrka bez blesku (doporučeno AI ověření)"
+            : "Hraniční ostrost (bokeh / měkké světlo / mírná neostrost)";
     } else {
         out.reason = "Ostrá";
+    }
+    return out;
+}
+
+void find_focus_crop_center(const Img& img, double& out_cx, double& out_cy) {
+    out_cx = 0.5;
+    out_cy = 0.5;
+    if (!img.valid() || img.w < 48 || img.h < 48) return;
+    int gw = 0, gh = 0;
+    std::vector<float> g;
+    build_gray_work(img, 960, gw, gh, g);
+    ScaleMetrics m = compute_scale_metrics(g, gw, gh, 12);
+    if (m.valid) {
+        out_cx = std::clamp(m.best_cx, 0.0, 1.0);
+        out_cy = std::clamp(m.best_cy, 0.0, 1.0);
+    }
+}
+
+Img extract_focus_crop(const Img& img, int crop_side) {
+    Img out;
+    if (!img.valid() || crop_side < 16) return out;
+    double cx = 0.5, cy = 0.5;
+    find_focus_crop_center(img, cx, cy);
+    int cw = std::min(img.w, crop_side);
+    int ch = std::min(img.h, crop_side);
+    int x0 = std::clamp(static_cast<int>(std::round(cx * img.w)) - cw / 2, 0, img.w - cw);
+    int y0 = std::clamp(static_cast<int>(std::round(cy * img.h)) - ch / 2, 0, img.h - ch);
+    out.w = cw;
+    out.h = ch;
+    out.bgra.resize(static_cast<size_t>(cw) * ch * 4);
+    for (int y = 0; y < ch; ++y) {
+        const uint8_t* src = img.bgra.data() + (static_cast<size_t>(y0 + y) * img.w + x0) * 4;
+        uint8_t* dst = out.bgra.data() + static_cast<size_t>(y) * cw * 4;
+        std::copy(src, src + static_cast<size_t>(cw) * 4, dst);
     }
     return out;
 }
@@ -790,15 +956,475 @@ bool is_focus_stack_cluster(
     return distinct_winners >= 2;
 }
 
+bool is_hdr_bracket_series(
+    const std::vector<double>& mean_lumas,
+    const std::vector<ExifInfo>& exifs,
+    bool* used_exif_out,
+    std::string* detail_out)
+{
+    const size_t n = mean_lumas.size();
+    if (n < 3 || exifs.size() != n) return false;
+
+    bool all_bias = true;
+    bool all_time = true;
+    for (size_t i = 0; i < n; ++i) {
+        if (!exifs[i].has_exposure_bias) all_bias = false;
+        if (!exifs[i].has_exposure_time || exifs[i].exposure_time <= 0.0) all_time = false;
+    }
+
+    if (all_bias || all_time) {
+        if (used_exif_out) *used_exif_out = true;
+
+        // Verify matching focal length across shots (when available on >= 2 shots)
+        double min_fl = 1e9, max_fl = 0.0;
+        int cnt_fl = 0;
+        for (const auto& e : exifs) {
+            if (e.has_focal_length && e.focal_length > 0.0) {
+                min_fl = std::min(min_fl, e.focal_length);
+                max_fl = std::max(max_fl, e.focal_length);
+                ++cnt_fl;
+            }
+        }
+        if (cnt_fl >= 2 && (max_fl / std::max(min_fl, 1e-6)) > 1.05) {
+            if (detail_out) *detail_out = "focal length mismatch";
+            return false;
+        }
+
+        // Verify matching aperture across shots (when available on >= 2 shots)
+        double min_fn = 1e9, max_fn = 0.0;
+        int cnt_fn = 0;
+        for (const auto& e : exifs) {
+            if (e.has_fnumber && e.fnumber > 0.0) {
+                min_fn = std::min(min_fn, e.fnumber);
+                max_fn = std::max(max_fn, e.fnumber);
+                ++cnt_fn;
+            }
+        }
+        if (cnt_fn >= 2 && (max_fn / std::max(min_fn, 1e-6)) > 1.08) {
+            if (detail_out) *detail_out = "aperture mismatch";
+            return false;
+        }
+
+        if (all_bias) {
+            std::vector<double> evs;
+            evs.reserve(n);
+            for (const auto& e : exifs) evs.push_back(e.exposure_bias);
+            std::sort(evs.begin(), evs.end());
+            double ev_span = evs.back() - evs.front();
+            if (ev_span >= 0.1) {
+                bool ev_ok = true;
+                double min_step = ev_span;
+                for (size_t i = 1; i < evs.size(); ++i) {
+                    double step = evs[i] - evs[i - 1];
+                    min_step = std::min(min_step, step);
+                    if (step < 0.6) { ev_ok = false; break; }
+                }
+                if (ev_ok) {
+                    if (detail_out) {
+                        char buf[64];
+                        std::snprintf(buf, sizeof(buf), "EXIF EV span %.1f (step >= %.1f)", ev_span, min_step);
+                        *detail_out = buf;
+                    }
+                    return true;
+                }
+                // If shutter times vary sharply (e.g. manual bracketing with slight EV noise), check time below
+                if (!all_time) {
+                    if (detail_out) *detail_out = "EXIF EV step < 0.6";
+                    return false;
+                }
+            }
+        }
+
+        if (all_time) {
+            std::vector<double> ts;
+            ts.reserve(n);
+            for (const auto& e : exifs) ts.push_back(e.exposure_time);
+            std::sort(ts.begin(), ts.end());
+            double min_ratio = 1e9;
+            bool t_ok = true;
+            for (size_t i = 1; i < ts.size(); ++i) {
+                double r = ts[i] / std::max(ts[i - 1], 1e-9);
+                min_ratio = std::min(min_ratio, r);
+                if (r < 1.8) { t_ok = false; break; }
+            }
+            if (detail_out) {
+                char buf[64];
+                if (t_ok) std::snprintf(buf, sizeof(buf), "EXIF shutter ratio >= %.2fx", min_ratio);
+                else std::snprintf(buf, sizeof(buf), "EXIF shutter ratio %.2fx < 1.8x", min_ratio);
+                *detail_out = buf;
+            }
+            return t_ok;
+        }
+
+        if (detail_out) *detail_out = "EXIF shows constant exposure";
+        return false;
+    }
+
+    // Fallback: EXIF missing -> require strict luminance spread (>= 32) and per-step gap (>= 14)
+    if (used_exif_out) *used_exif_out = false;
+    std::vector<double> lumas = mean_lumas;
+    std::sort(lumas.begin(), lumas.end());
+    double spread = lumas.back() - lumas.front();
+    if (spread < 32.0) {
+        if (detail_out) *detail_out = "luma spread < 32";
+        return false;
+    }
+    for (size_t i = 1; i < lumas.size(); ++i) {
+        if (lumas[i] - lumas[i - 1] < 14.0) {
+            if (detail_out) *detail_out = "luma step < 14";
+            return false;
+        }
+    }
+    if (detail_out) {
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "luma fallback spread %.1f", spread);
+        *detail_out = buf;
+    }
+    return true;
+}
+
+namespace {
+
+struct BriefPair {
+    int8_t x1, y1, x2, y2;
+};
+
+const std::array<BriefPair, 256>& get_brief_pairs() {
+    static std::array<BriefPair, 256> pairs{};
+    static bool init = false;
+    if (!init) {
+        // Deterministic xorshift32 + Box-Muller-free triangular distribution inside [-8..7]
+        uint32_t st = 0x5F3759DFu;
+        auto next_u = [&]() -> uint32_t {
+            st ^= st << 13;
+            st ^= st >> 17;
+            st ^= st << 5;
+            return st;
+        };
+        auto next_coord = [&]() -> int8_t {
+            // Average of 2 uniforms gives nice center-weighted distribution inside [-8, 7]
+            int a = static_cast<int>(next_u() % 16) - 8;
+            int b = static_cast<int>(next_u() % 16) - 8;
+            return static_cast<int8_t>((a + b) / 2);
+        };
+        for (size_t i = 0; i < 256; ++i) {
+            int8_t x1 = next_coord(), y1 = next_coord();
+            int8_t x2 = next_coord(), y2 = next_coord();
+            if (x1 == x2 && y1 == y2) x2 = static_cast<int8_t>((x2 + 3 <= 7) ? x2 + 3 : x2 - 3);
+            pairs[i] = { x1, y1, x2, y2 };
+        }
+        init = true;
+    }
+    return pairs;
+}
+
+void box_blur_3x3(const std::vector<float>& src, int w, int h, std::vector<float>& dst) {
+    dst.resize(src.size());
+    for (int y = 0; y < h; ++y) {
+        int ym = std::max(0, y - 1);
+        int yp = std::min(h - 1, y + 1);
+        for (int x = 0; x < w; ++x) {
+            int xm = std::max(0, x - 1);
+            int xp = std::min(w - 1, x + 1);
+            float s = src[static_cast<size_t>(ym) * w + xm] + src[static_cast<size_t>(ym) * w + x] + src[static_cast<size_t>(ym) * w + xp]
+                    + src[static_cast<size_t>(y)  * w + xm] + src[static_cast<size_t>(y)  * w + x] + src[static_cast<size_t>(y)  * w + xp]
+                    + src[static_cast<size_t>(yp) * w + xm] + src[static_cast<size_t>(yp) * w + x] + src[static_cast<size_t>(yp) * w + xp];
+            dst[static_cast<size_t>(y) * w + x] = s * (1.0f / 9.0f);
+        }
+    }
+}
+
+inline int desc_hamming(const std::array<uint64_t, 4>& a, const std::array<uint64_t, 4>& b) {
+    return popcnt64(a[0] ^ b[0]) + popcnt64(a[1] ^ b[1]) +
+           popcnt64(a[2] ^ b[2]) + popcnt64(a[3] ^ b[3]);
+}
+
+void detect_fast_corners(const std::vector<float>& g, int w, int h, float thr, int max_kps, std::vector<Keypoint>& out) {
+    static const int kOx[16] = { 0,  1,  2,  3,  3,  3,  2,  1,  0, -1, -2, -3, -3, -3, -2, -1 };
+    static const int kOy[16] = {-3, -3, -2, -1,  0,  1,  2,  3,  3,  3,  2,  1,  0, -1, -2, -3 };
+    const int margin = 9; // keeps 16x16 descriptor patch [-8..+7] strictly inside image
+    out.clear();
+    if (w <= margin * 2 + 4 || h <= margin * 2 + 4) return;
+
+    std::vector<float> resp(static_cast<size_t>(w) * h, 0.0f);
+    for (int y = margin; y < h - margin; ++y) {
+        for (int x = margin; x < w - margin; ++x) {
+            float p = g[static_cast<size_t>(y) * w + x];
+            float hi = p + thr;
+            float lo = p - thr;
+
+            // Quick reject on 4 cardinal points (0, 4, 8, 12)
+            float c0 = g[static_cast<size_t>(y + kOy[0])  * w + (x + kOx[0])];
+            float c4 = g[static_cast<size_t>(y + kOy[4])  * w + (x + kOx[4])];
+            float c8 = g[static_cast<size_t>(y + kOy[8])  * w + (x + kOx[8])];
+            float c12= g[static_cast<size_t>(y + kOy[12]) * w + (x + kOx[12])];
+            int n_hi = (c0 > hi) + (c4 > hi) + (c8 > hi) + (c12 > hi);
+            int n_lo = (c0 < lo) + (c4 < lo) + (c8 < lo) + (c12 < lo);
+            if (n_hi < 3 && n_lo < 3) continue;
+
+            float ring[16];
+            for (int k = 0; k < 16; ++k) {
+                ring[k] = g[static_cast<size_t>(y + kOy[k]) * w + (x + kOx[k])];
+            }
+
+            // FAST-9 contiguous arc check (with wrap-around)
+            bool is_corner = false;
+            if (n_hi >= 3) {
+                int run = 0;
+                for (int k = 0; k < 25; ++k) {
+                    if (ring[k & 15] > hi) { if (++run >= 9) { is_corner = true; break; } }
+                    else run = 0;
+                }
+            }
+            if (!is_corner && n_lo >= 3) {
+                int run = 0;
+                for (int k = 0; k < 25; ++k) {
+                    if (ring[k & 15] < lo) { if (++run >= 9) { is_corner = true; break; } }
+                    else run = 0;
+                }
+            }
+            if (!is_corner) continue;
+
+            float sc = 0.0f;
+            for (int k = 0; k < 16; ++k) {
+                float d = std::fabs(ring[k] - p) - thr;
+                if (d > 0.0f) sc += d;
+            }
+            resp[static_cast<size_t>(y) * w + x] = sc;
+        }
+    }
+
+    // 3x3 non-maximum suppression into spatial grid buckets for uniform coverage
+    const int kBx = 8, kBy = 6;
+    std::vector<std::vector<Keypoint>> buckets(kBx * kBy);
+    for (int y = margin; y < h - margin; ++y) {
+        int by = std::min(kBy - 1, (y * kBy) / h);
+        for (int x = margin; x < w - margin; ++x) {
+            float sc = resp[static_cast<size_t>(y) * w + x];
+            if (sc <= 0.0f) continue;
+            bool is_max = true;
+            for (int dy = -1; dy <= 1 && is_max; ++dy) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    if (dx == 0 && dy == 0) continue;
+                    if (resp[static_cast<size_t>(y + dy) * w + (x + dx)] > sc) { is_max = false; break; }
+                }
+            }
+            if (!is_max) continue;
+            int bx = std::min(kBx - 1, (x * kBx) / w);
+            Keypoint kp;
+            kp.x = x; kp.y = y; kp.score = sc;
+            buckets[by * kBx + bx].push_back(kp);
+        }
+    }
+
+    int per_bucket = std::max(3, (max_kps + kBx * kBy - 1) / (kBx * kBy));
+    std::vector<Keypoint> overflow;
+    for (auto& b : buckets) {
+        std::sort(b.begin(), b.end(), [](const Keypoint& a, const Keypoint& c) { return a.score > c.score; });
+        for (size_t i = 0; i < b.size(); ++i) {
+            if (static_cast<int>(i) < per_bucket) out.push_back(b[i]);
+            else overflow.push_back(b[i]);
+        }
+    }
+    if (static_cast<int>(out.size()) < max_kps && !overflow.empty()) {
+        std::sort(overflow.begin(), overflow.end(), [](const Keypoint& a, const Keypoint& c) { return a.score > c.score; });
+        for (const auto& kp : overflow) {
+            if (static_cast<int>(out.size()) >= max_kps) break;
+            out.push_back(kp);
+        }
+    }
+    if (static_cast<int>(out.size()) > max_kps) {
+        std::sort(out.begin(), out.end(), [](const Keypoint& a, const Keypoint& c) { return a.score > c.score; });
+        out.resize(static_cast<size_t>(max_kps));
+    }
+}
+
+} // namespace
+
+FeatureSet extract_features(const Img& img, int max_side, int max_kps) {
+    FeatureSet fs;
+    if (!img.valid() || img.w < 32 || img.h < 32 || max_kps <= 0) return fs;
+
+    std::vector<float> gray;
+    build_gray_work(img, max_side, fs.w, fs.h, gray);
+    if (fs.w < 32 || fs.h < 32) { fs.w = fs.h = 0; return fs; }
+
+    // Lightly smooth before corner/descriptor sampling to resist sensor/JPEG noise
+    std::vector<float> smooth;
+    box_blur_3x3(gray, fs.w, fs.h, smooth);
+
+    detect_fast_corners(gray, fs.w, fs.h, 14.0f, max_kps, fs.kps);
+    if (fs.kps.size() < 36) {
+        detect_fast_corners(gray, fs.w, fs.h, 8.0f, max_kps, fs.kps);
+    }
+
+    const auto& pairs = get_brief_pairs();
+    for (auto& kp : fs.kps) {
+        kp.desc.fill(0ULL);
+        for (size_t i = 0; i < 256; ++i) {
+            const auto& bp = pairs[i];
+            float p1 = smooth[static_cast<size_t>(kp.y + bp.y1) * fs.w + (kp.x + bp.x1)];
+            float p2 = smooth[static_cast<size_t>(kp.y + bp.y2) * fs.w + (kp.x + bp.x2)];
+            if (p1 < p2) {
+                kp.desc[i >> 6] |= (1ULL << (i & 63));
+            }
+        }
+    }
+    return fs;
+}
+
+RansacTranslation estimate_translation(const FeatureSet& a, const FeatureSet& b, float inlier_px) {
+    RansacTranslation tr;
+    if (!a.valid() || !b.valid()) return tr;
+
+    // 1. Descriptor matching with Lowe ratio test + unique best target in b
+    struct Match {
+        int ia, ib;
+        int dist;
+        float dx, dy;
+    };
+    std::vector<Match> raw_matches;
+    raw_matches.reserve(a.kps.size());
+    std::vector<int> best_for_b(b.kps.size(), -1);
+
+    for (size_t i = 0; i < a.kps.size(); ++i) {
+        int d1 = 257, d2 = 257, j1 = -1;
+        for (size_t j = 0; j < b.kps.size(); ++j) {
+            int d = desc_hamming(a.kps[i].desc, b.kps[j].desc);
+            if (d < d1) { d2 = d1; d1 = d; j1 = static_cast<int>(j); }
+            else if (d < d2) { d2 = d; }
+        }
+        if (j1 >= 0 && d1 <= 68 && (d2 == 257 || d1 < static_cast<int>(d2 * 0.80f))) {
+            int prev = best_for_b[static_cast<size_t>(j1)];
+            if (prev < 0 || d1 < raw_matches[static_cast<size_t>(prev)].dist) {
+                Match m;
+                m.ia = static_cast<int>(i);
+                m.ib = j1;
+                m.dist = d1;
+                m.dx = static_cast<float>(b.kps[static_cast<size_t>(j1)].x - a.kps[i].x);
+                m.dy = static_cast<float>(b.kps[static_cast<size_t>(j1)].y - a.kps[i].y);
+                if (prev < 0) {
+                    best_for_b[static_cast<size_t>(j1)] = static_cast<int>(raw_matches.size());
+                    raw_matches.push_back(m);
+                } else {
+                    raw_matches[static_cast<size_t>(prev)] = m;
+                }
+            }
+        }
+    }
+
+    tr.matches = static_cast<int>(raw_matches.size());
+    if (tr.matches < 4) return tr;
+
+    // 2. Exact deterministic RANSAC consensus for 2D translation (1 match per hypothesis)
+    const float thr2 = inlier_px * inlier_px;
+    const size_t m_cnt = raw_matches.size();
+    const size_t step = (m_cnt > 160) ? (m_cnt / 160) : 1;
+
+    int best_in = 0;
+    float best_dx = 0.0f, best_dy = 0.0f;
+    for (size_t h = 0; h < m_cnt; h += step) {
+        float cdx = raw_matches[h].dx;
+        float cdy = raw_matches[h].dy;
+        int cnt = 0;
+        for (size_t k = 0; k < m_cnt; ++k) {
+            float ex = raw_matches[k].dx - cdx;
+            float ey = raw_matches[k].dy - cdy;
+            if (ex * ex + ey * ey <= thr2) ++cnt;
+        }
+        if (cnt > best_in) {
+            best_in = cnt;
+            best_dx = cdx;
+            best_dy = cdy;
+        }
+    }
+
+    if (best_in < 3) return tr;
+
+    // Refine translation by averaging inliers
+    double sx = 0.0, sy = 0.0;
+    int ref_cnt = 0;
+    for (size_t k = 0; k < m_cnt; ++k) {
+        float ex = raw_matches[k].dx - best_dx;
+        float ey = raw_matches[k].dy - best_dy;
+        if (ex * ex + ey * ey <= thr2) {
+            sx += raw_matches[k].dx;
+            sy += raw_matches[k].dy;
+            ++ref_cnt;
+        }
+    }
+    if (ref_cnt > 0) {
+        best_dx = static_cast<float>(sx / ref_cnt);
+        best_dy = static_cast<float>(sy / ref_cnt);
+    }
+
+    // Re-count inliers with refined model
+    int final_in = 0;
+    for (size_t k = 0; k < m_cnt; ++k) {
+        float ex = raw_matches[k].dx - best_dx;
+        float ey = raw_matches[k].dy - best_dy;
+        if (ex * ex + ey * ey <= thr2) ++final_in;
+    }
+
+    float max_dim = static_cast<float>(std::max({a.w, a.h, b.w, b.h, 1}));
+    float mag = std::hypot(best_dx, best_dy);
+    tr.ok = true;
+    tr.inliers = final_in;
+    tr.inlier_ratio = static_cast<float>(final_in) / static_cast<float>(tr.matches);
+    tr.dx = best_dx;
+    tr.dy = best_dy;
+    tr.shift_frac = mag / max_dim;
+    tr.axis_purity = (mag > 1e-3f) ? (std::max(std::fabs(best_dx), std::fabs(best_dy)) / mag) : 1.0f;
+    return tr;
+}
+
 bool is_panorama_pair(const float* a, const float* b, int* shift_out) {
     int s = 0, s2 = 0;
     double r = match_gray64(a, b, 8, 8, &s);
     if (r >= 0.90 && s < 6) return false; // virtually identical framing, not a pano
-    double rh = match_gray64(a, b, 52, 6, &s);
-    double rv = match_gray64(a, b, 6, 52, &s2);
+    double rh = match_gray64(a, b, 45, 5, &s);
+    double rv = match_gray64(a, b, 5, 45, &s2);
     if (rv > rh) { rh = rv; s = s2; }
     if (shift_out) *shift_out = s;
-    return rh >= 0.78 && s >= 7;
+    // Require strong overlap correlation (>= 0.86) and substantial pan (10..45 cells = 15..70% shift)
+    return rh >= 0.86 && s >= 10 && s <= 45;
+}
+
+bool is_panorama_pair(
+    const float* a, const float* b,
+    const FeatureSet* fa, const FeatureSet* fb,
+    int* shift_out,
+    RansacTranslation* ransac_out)
+{
+    if (!fa || !fb || !fa->valid() || !fb->valid()) {
+        return is_panorama_pair(a, b, shift_out);
+    }
+
+    int s0 = 0;
+    double r0 = match_gray64(a, b, 8, 8, &s0);
+    if (r0 >= 0.90 && s0 < 6) return false; // virtually identical framing
+
+    RansacTranslation tr = estimate_translation(*fa, *fb, 6.0f);
+    if (ransac_out) *ransac_out = tr;
+
+    // Require strong geometric consensus moving consistently along one dominant axis
+    if (!tr.ok || tr.inliers < 10 || tr.inlier_ratio < 0.40f) return false;
+    if (tr.shift_frac < 0.12f || tr.shift_frac > 0.75f) return false;
+    if (tr.axis_purity < 0.82f) return false;
+
+    // Cross-check coarse NCC around the RANSAC-predicted overlap shift (note opposite sign convention)
+    int dx64 = static_cast<int>(std::round(-tr.dx * 64.0f / std::max(1, fa->w)));
+    int dy64 = static_cast<int>(std::round(-tr.dy * 64.0f / std::max(1, fa->h)));
+    double best_ncc = -1.0;
+    for (int oy = -1; oy <= 1; ++oy) {
+        for (int ox = -1; ox <= 1; ++ox) {
+            best_ncc = std::max(best_ncc, ncc_at(a, b, 64, dx64 + ox, dy64 + oy));
+        }
+    }
+    if (best_ncc < 0.55) return false;
+
+    if (shift_out) *shift_out = std::max(std::abs(dx64), std::abs(dy64));
+    return true;
 }
 
 } // namespace ff

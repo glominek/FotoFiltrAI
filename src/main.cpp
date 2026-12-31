@@ -27,6 +27,7 @@ enum CtrlId {
     ID_OPEN_DIR,
     ID_CHK_SUB,
     ID_CHK_DRY,
+    ID_CHK_GEN_REPORTS,
     ID_CHK_OPEN_HTML,
 
     ID_AI_PRESET = 120,
@@ -38,6 +39,7 @@ enum CtrlId {
     ID_AI_RES,
     ID_AI_CONF,
     ID_SENS,
+    ID_LANG,
     ID_CHK_AI_VERIFY,
     ID_CHK_NO_THINK,
 
@@ -160,11 +162,89 @@ HWND mk(const wchar_t* cls, const wchar_t* text, DWORD style, DWORD ex_style, in
     return h;
 }
 
+void apply_language_ui(int lang) {
+    bool en = (lang == 1);
+    g_lang_cur = en ? 1 : 0;
+    SetWindowTextW(g_win, en
+        ? L"FotoFiltr AI v2.3 — Local AI Photo Filtering & Sorting"
+        : L"FotoFiltr AI v2.3 — Filtrování fotek s lokální AI");
+
+    SetWindowTextW(g_gb_folder, en ? L"Photo folder (drag & drop supported)" : L"Složka s fotkami (lze sem i přetáhnout)");
+    SetWindowTextW(g_lbl_path, en ? L"Folder:" : L"Složka:");
+    SetWindowTextW(g_btn_browse, en ? L"Browse…" : L"Procházet…");
+    SetWindowTextW(g_btn_opendir, en ? L"Open" : L"Otevřít");
+    SetWindowTextW(g_chk_sub, en ? L"Include subfolders" : L"Zahrnout podsložky");
+    SetWindowTextW(g_chk_dry, en ? L"Dry-run (preview only, no moves)" : L"Zkušební režim (jen náhled, nepřesouvat)");
+    SetWindowTextW(g_chk_gen_reports, en ? L"Generate HTML/CSV reports" : L"Generovat HTML/CSV reporty");
+    SetWindowTextW(g_chk_open_html, en ? L"Open HTML gallery when done" : L"Otevřít HTML galerii po dokončení");
+
+    SetWindowTextW(g_gb_ai, en
+        ? L"Local AI server (OpenAI compatible — LM Studio, Ollama, llama.cpp)"
+        : L"Lokální AI server (OpenAI kompatibilní — LM Studio, Ollama, llama.cpp)");
+    SetWindowTextW(g_lbl_preset, en ? L"Server:" : L"Server:");
+    int preset_sel = static_cast<int>(SendMessageW(g_ai_preset, CB_GETCURSEL, 0, 0));
+    if (preset_sel < 0) preset_sel = 0;
+    SendMessageW(g_ai_preset, CB_RESETCONTENT, 0, 0);
+    SendMessageW(g_ai_preset, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"LM Studio (1234)"));
+    SendMessageW(g_ai_preset, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Ollama (11434)"));
+    SendMessageW(g_ai_preset, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"llama.cpp (8080)"));
+    SendMessageW(g_ai_preset, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(en ? L"Custom URL" : L"Vlastní URL"));
+    SendMessageW(g_ai_preset, CB_SETCURSEL, preset_sel, 0);
+
+    SetWindowTextW(g_lbl_key, en ? L"API key:" : L"API klíč:");
+    SetWindowTextW(g_btn_fetch, en ? L"Load models" : L"Načíst modely");
+    SetWindowTextW(g_btn_test, en ? L"Test AI" : L"Test AI");
+    SetWindowTextW(g_lbl_res, en ? L"AI size:" : L"Rozlišení AI:");
+    SetWindowTextW(g_lbl_conf, en ? L"Min. conf (%):" : L"Min. jistota (%):");
+    SetWindowTextW(g_lbl_sens, en ? L"Sensitivity:" : L"Citlivost:");
+
+    int sens_sel = static_cast<int>(SendMessageW(g_sens, CB_GETCURSEL, 0, 0));
+    if (sens_sel < 0) sens_sel = 1;
+    SendMessageW(g_sens, CB_RESETCONTENT, 0, 0);
+    SendMessageW(g_sens, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(en ? L"Strict (fewer)" : L"Přísná (méně)"));
+    SendMessageW(g_sens, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(en ? L"Balanced" : L"Vyvážená"));
+    SendMessageW(g_sens, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(en ? L"Aggressive" : L"Citlivější"));
+    SendMessageW(g_sens, CB_SETCURSEL, sens_sel, 0);
+
+    SetWindowTextW(g_lbl_lang, en ? L"Language:" : L"Jazyk:");
+    SetWindowTextW(g_chk_ai_verify, en
+        ? L"Hybrid AI verification (blur dual-crop, exposure, similar, best)"
+        : L"Hybridní AI ověření (rozmazání 2 výřezy, expozice, podobné, nejlepší)");
+    SetWindowTextW(g_chk_no_think, en
+        ? L"Disable thinking mode (faster)"
+        : L"Vypnout thinking režim (rychlejší)");
+
+    SetWindowTextW(g_gb_actions, en ? L"Filtering & sorting actions" : L"Akce filtrování a třídění");
+    SetWindowTextW(g_btn_exact, en ? L"Exact duplicates" : L"Přesné duplikáty");
+    SetWindowTextW(g_btn_similar, en ? L"Similar photos" : L"Podobné fotky");
+    SetWindowTextW(g_btn_blur, en ? L"Blurry photos" : L"Rozmazané fotky");
+    SetWindowTextW(g_btn_exposure, en ? L"Exposure" : L"Expozice");
+    SetWindowTextW(g_btn_best, en ? L"Pick best" : L"Vybrat nejlepší");
+    SetWindowTextW(g_btn_classify, en ? L"Sort (text + topic)" : L"Třídit (text + téma)");
+    SetWindowTextW(g_btn_macro, en ? L"Macro series" : L"Makro série");
+    SetWindowTextW(g_btn_pano, en ? L"Panorama" : L"Panorama");
+    SetWindowTextW(g_btn_hdr, en ? L"HDR series" : L"HDR série");
+    SetWindowTextW(g_lbl_cats, en ? L"Categories (CSV):" : L"Kategorie (CSV):");
+    SetWindowTextW(g_lbl_custom, en ? L"Custom AI filter:" : L"Vlastní AI filtr:");
+    SetWindowTextW(g_btn_custom, en ? L"Filter by prompt" : L"Filtrovat podle popisu");
+
+    SetWindowTextW(g_btn_stop, en ? L"Stop" : L"Zastavit");
+    SetWindowTextW(g_btn_undo, en ? L"Undo last move" : L"Vrátit přesuny (Undo)");
+    SetWindowTextW(g_btn_html, en ? L"Open HTML gallery" : L"Otevřít HTML náhled");
+    SetWindowTextW(g_btn_clear, en ? L"Clear log" : L"Vyčistit log");
+    if (!g_busy) {
+        SetWindowTextW(g_status, en
+            ? L"Ready — select or drag & drop a folder into the window."
+            : L"Připraveno — vyber složku nebo ji přetáhni do okna.");
+    }
+}
+
 AppConfig read_config_from_ui() {
     AppConfig c;
     c.last_folder = wide_to_utf8(get_text(g_path));
     c.include_subfolders = (SendMessageW(g_chk_sub, BM_GETCHECK, 0, 0) == BST_CHECKED);
     c.dry_run = (SendMessageW(g_chk_dry, BM_GETCHECK, 0, 0) == BST_CHECKED);
+    c.generate_reports = (SendMessageW(g_chk_gen_reports, BM_GETCHECK, 0, 0) == BST_CHECKED);
     c.open_html_after = (SendMessageW(g_chk_open_html, BM_GETCHECK, 0, 0) == BST_CHECKED);
 
     c.ai_preset = static_cast<int>(SendMessageW(g_ai_preset, CB_GETCURSEL, 0, 0));
@@ -181,6 +261,7 @@ AppConfig read_config_from_ui() {
     c.min_confidence = std::clamp(conf_val, 0, 100);
 
     c.sensitivity = std::clamp(static_cast<int>(SendMessageW(g_sens, CB_GETCURSEL, 0, 0)), 0, 2);
+    c.language = std::clamp(static_cast<int>(SendMessageW(g_lang, CB_GETCURSEL, 0, 0)), 0, 1);
     c.use_ai_verify = (SendMessageW(g_chk_ai_verify, BM_GETCHECK, 0, 0) == BST_CHECKED);
     c.disable_thinking = (SendMessageW(g_chk_no_think, BM_GETCHECK, 0, 0) == BST_CHECKED);
 
@@ -194,6 +275,7 @@ void apply_config_to_ui(const AppConfig& c) {
     set_text_utf8(g_path, c.last_folder);
     SendMessageW(g_chk_sub, BM_SETCHECK, c.include_subfolders ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(g_chk_dry, BM_SETCHECK, c.dry_run ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(g_chk_gen_reports, BM_SETCHECK, c.generate_reports ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(g_chk_open_html, BM_SETCHECK, c.open_html_after ? BST_CHECKED : BST_UNCHECKED, 0);
 
     SendMessageW(g_ai_preset, CB_SETCURSEL, std::clamp(c.ai_preset, 0, 3), 0);
@@ -210,25 +292,29 @@ void apply_config_to_ui(const AppConfig& c) {
 
     SetWindowTextW(g_ai_conf, std::to_wstring(c.min_confidence).c_str());
     SendMessageW(g_sens, CB_SETCURSEL, std::clamp(c.sensitivity, 0, 2), 0);
+    SendMessageW(g_lang, CB_SETCURSEL, std::clamp(c.language, 0, 1), 0);
     SendMessageW(g_chk_ai_verify, BM_SETCHECK, c.use_ai_verify ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(g_chk_no_think, BM_SETCHECK, c.disable_thinking ? BST_CHECKED : BST_UNCHECKED, 0);
 
     SendMessageW(g_hdr_count, CB_SETCURSEL, std::clamp(c.hdr_count, 0, 3), 0);
     set_text_utf8(g_cats, c.categories);
     set_text_utf8(g_custom, c.custom_prompt);
+    apply_language_ui(c.language);
 }
 
 void set_busy(bool b) {
     g_busy = b;
     HWND toggle[] = {
-        g_path, g_btn_browse, g_chk_sub, g_chk_dry, g_chk_open_html,
+        g_path, g_btn_browse, g_chk_sub, g_chk_dry, g_chk_gen_reports,
         g_ai_preset, g_ai_url, g_ai_key, g_ai_model, g_btn_fetch, g_btn_test,
-        g_ai_res, g_ai_conf, g_sens, g_chk_ai_verify, g_chk_no_think,
+        g_ai_res, g_ai_conf, g_sens, g_lang, g_chk_ai_verify, g_chk_no_think,
         g_btn_exact, g_btn_similar, g_btn_blur, g_btn_exposure, g_btn_best,
         g_btn_classify, g_btn_macro, g_btn_pano, g_btn_hdr, g_hdr_count,
         g_cats, g_custom, g_btn_custom, g_btn_undo
     };
     for (HWND h : toggle) EnableWindow(h, !b);
+    bool gen_rep = (SendMessageW(g_chk_gen_reports, BM_GETCHECK, 0, 0) == BST_CHECKED);
+    EnableWindow(g_chk_open_html, !b && gen_rep);
     EnableWindow(g_btn_stop, b);
     EnableWindow(g_btn_html, !b && !g_last_html.empty());
 }
@@ -240,7 +326,7 @@ void layout_controls(int W, int H) {
     const int iw = cw - S(24);
     int y = S(10);
 
-    // Group 1: Složka
+    // Group 1: Složka / Folder
     int g1h = S(84);
     MoveWindow(g_gb_folder, pad, y, cw, g1h, TRUE);
     int ry = y + S(24);
@@ -252,9 +338,10 @@ void layout_controls(int W, int H) {
     MoveWindow(g_btn_opendir, inner + S(64) + edit_w + btn_w1 + S(16), ry - S(1), btn_w2, S(28), TRUE);
 
     ry += S(32);
-    MoveWindow(g_chk_sub, inner, ry, S(165), S(22), TRUE);
-    MoveWindow(g_chk_dry, inner + S(175), ry, S(310), S(22), TRUE);
-    MoveWindow(g_chk_open_html, inner + S(495), ry, std::max(S(200), iw - S(495)), S(22), TRUE);
+    MoveWindow(g_chk_sub, inner, ry, S(148), S(22), TRUE);
+    MoveWindow(g_chk_dry, inner + S(154), ry, S(258), S(22), TRUE);
+    MoveWindow(g_chk_gen_reports, inner + S(418), ry, S(202), S(22), TRUE);
+    MoveWindow(g_chk_open_html, inner + S(626), ry, std::max(S(180), iw - S(626)), S(22), TRUE);
 
     y += g1h + S(8);
 
@@ -280,15 +367,17 @@ void layout_controls(int W, int H) {
 
     ry += S(31);
     MoveWindow(g_lbl_res, inner, ry + S(4), S(82), S(20), TRUE);
-    MoveWindow(g_ai_res, inner + S(84), ry, S(112), S(160), TRUE);
-    MoveWindow(g_lbl_conf, inner + S(212), ry + S(4), S(96), S(20), TRUE);
-    MoveWindow(g_ai_conf, inner + S(310), ry, S(54), S(24), TRUE);
-    MoveWindow(g_lbl_sens, inner + S(382), ry + S(4), S(68), S(20), TRUE);
-    MoveWindow(g_sens, inner + S(452), ry, S(130), S(160), TRUE);
+    MoveWindow(g_ai_res, inner + S(84), ry, S(104), S(160), TRUE);
+    MoveWindow(g_lbl_conf, inner + S(202), ry + S(4), S(96), S(20), TRUE);
+    MoveWindow(g_ai_conf, inner + S(300), ry, S(50), S(24), TRUE);
+    MoveWindow(g_lbl_sens, inner + S(366), ry + S(4), S(74), S(20), TRUE);
+    MoveWindow(g_sens, inner + S(442), ry, S(128), S(160), TRUE);
+    MoveWindow(g_lbl_lang, inner + S(586), ry + S(4), S(68), S(20), TRUE);
+    MoveWindow(g_lang, inner + S(656), ry, std::max(S(118), std::min(S(160), iw - S(656))), S(160), TRUE);
 
     ry += S(30);
-    MoveWindow(g_chk_ai_verify, inner, ry, S(440), S(22), TRUE);
-    MoveWindow(g_chk_no_think, inner + S(450), ry, std::max(S(260), iw - S(450)), S(22), TRUE);
+    MoveWindow(g_chk_ai_verify, inner, ry, S(468), S(22), TRUE);
+    MoveWindow(g_chk_no_think, inner + S(478), ry, std::max(S(240), iw - S(478)), S(22), TRUE);
 
     y += g2h + S(8);
 
@@ -475,6 +564,7 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             g_btn_opendir = mk(L"BUTTON", L"Otevřít", 0, 0, ID_OPEN_DIR);
             g_chk_sub = mk(L"BUTTON", L"Zahrnout podsložky", BS_AUTOCHECKBOX, 0, ID_CHK_SUB);
             g_chk_dry = mk(L"BUTTON", L"Zkušební režim (jen náhled, nepřesouvat)", BS_AUTOCHECKBOX, 0, ID_CHK_DRY);
+            g_chk_gen_reports = mk(L"BUTTON", L"Generovat HTML/CSV reporty", BS_AUTOCHECKBOX, 0, ID_CHK_GEN_REPORTS);
             g_chk_open_html = mk(L"BUTTON", L"Otevřít HTML galerii po dokončení", BS_AUTOCHECKBOX, 0, ID_CHK_OPEN_HTML);
 
             g_gb_ai = mk(L"BUTTON", L"Lokální AI server (OpenAI kompatibilní — LM Studio, Ollama, llama.cpp)", BS_GROUPBOX, 0, 0, g_font_bold);
@@ -511,7 +601,12 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             SendMessageW(g_sens, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Vyvážená"));
             SendMessageW(g_sens, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Citlivější"));
 
-            g_chk_ai_verify = mk(L"BUTTON", L"Hybridní AI ověření (rozmazání, expozice, podobné, nejlepší)", BS_AUTOCHECKBOX, 0, ID_CHK_AI_VERIFY);
+            g_lbl_lang = mk(L"STATIC", L"Jazyk:", 0, 0, 0);
+            g_lang = mk(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 0, ID_LANG);
+            SendMessageW(g_lang, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Čeština (CZ)"));
+            SendMessageW(g_lang, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"English (EN)"));
+
+            g_chk_ai_verify = mk(L"BUTTON", L"Hybridní AI ověření (rozmazání 2 výřezy, expozice, podobné, nejlepší)", BS_AUTOCHECKBOX, 0, ID_CHK_AI_VERIFY);
             g_chk_no_think = mk(L"BUTTON", L"Vypnout thinking režim (rychlejší)", BS_AUTOCHECKBOX, 0, ID_CHK_NO_THINK);
 
             g_gb_actions = mk(L"BUTTON", L"Akce filtrování a třídění", BS_GROUPBOX, 0, 0, g_font_bold);
@@ -661,9 +756,23 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 else if (sel == 2) SetWindowTextW(g_ai_url, L"http://127.0.0.1:8080");
                 return 0;
             }
+            if (id == ID_LANG && code == CBN_SELCHANGE) {
+                int sel = std::clamp(static_cast<int>(SendMessageW(g_lang, CB_GETCURSEL, 0, 0)), 0, 1);
+                apply_language_ui(sel);
+                AppConfig cfg = read_config_from_ui();
+                save_config(cfg);
+                return 0;
+            }
             if (code != BN_CLICKED) break;
 
             switch (id) {
+                case ID_CHK_GEN_REPORTS: {
+                    bool gen_rep = (SendMessageW(g_chk_gen_reports, BM_GETCHECK, 0, 0) == BST_CHECKED);
+                    EnableWindow(g_chk_open_html, !g_busy && gen_rep);
+                    AppConfig cfg = read_config_from_ui();
+                    save_config(cfg);
+                    return 0;
+                }
                 case ID_BROWSE: {
                     std::wstring picked = pick_folder_modern(h, get_text(g_path));
                     if (!picked.empty()) SetWindowTextW(g_path, picked.c_str());
@@ -678,7 +787,7 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     auto cfg = read_config_from_ui();
                     save_config(cfg);
                     auto* ep = new AiEndpoint{cfg.server_url, cfg.api_key, cfg.model, 15, cfg.disable_thinking, 320, cfg.jpeg_max_side, 85};
-                    SetWindowTextW(g_status, L"Načítám seznam modelů…");
+                    SetWindowTextW(g_status, g_lang_cur == 1 ? L"Loading model list…" : L"Načítám seznam modelů…");
                     HANDLE th = CreateThread(nullptr, 0, fetch_models_thread, ep, 0, nullptr);
                     if (th) CloseHandle(th);
                     return 0;
@@ -687,7 +796,7 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     auto cfg = read_config_from_ui();
                     save_config(cfg);
                     auto* ep = new AiEndpoint{cfg.server_url, cfg.api_key, cfg.model, 15, cfg.disable_thinking, 320, cfg.jpeg_max_side, 85};
-                    SetWindowTextW(g_status, L"Testuji spojení s AI serverem…");
+                    SetWindowTextW(g_status, g_lang_cur == 1 ? L"Testing connection to AI server…" : L"Testuji spojení s AI serverem…");
                     HANDLE th = CreateThread(nullptr, 0, test_ai_thread, ep, 0, nullptr);
                     if (th) CloseHandle(th);
                     return 0;
@@ -704,16 +813,23 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 case ID_BTN_CUSTOM:   start_workflow(WorkflowMode::CustomFilter); return 0;
                 case ID_BTN_STOP:
                     InterlockedExchange(&g_stop, 1);
-                    SetWindowTextW(g_status, L"Zastavuji…");
+                    SetWindowTextW(g_status, g_lang_cur == 1 ? L"Stopping…" : L"Zastavuji…");
                     return 0;
                 case ID_BTN_UNDO: {
                     std::wstring root = get_text(g_path);
                     while (!root.empty() && root.back() == L'\\') root.pop_back();
                     if (root.empty()) {
-                        MessageBoxW(h, L"Nejprve vyber složku.", L"Vrátit přesuny", MB_OK | MB_ICONINFORMATION);
+                        MessageBoxW(h,
+                            g_lang_cur == 1 ? L"Select a folder first." : L"Nejprve vyber složku.",
+                            g_lang_cur == 1 ? L"Undo moves" : L"Vrátit přesuny",
+                            MB_OK | MB_ICONINFORMATION);
                         return 0;
                     }
-                    if (MessageBoxW(h, L"Vrátit soubory z poslední relace zpět na původní místa?", L"Potvrzení Undo", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                    if (MessageBoxW(h,
+                            g_lang_cur == 1 ? L"Restore files from the last session back to their original locations?"
+                                            : L"Vrátit soubory z poslední relace zpět na původní místa?",
+                            g_lang_cur == 1 ? L"Confirm Undo" : L"Potvrzení Undo",
+                            MB_YESNO | MB_ICONQUESTION) == IDYES) {
                         std::string summary;
                         undo_last_session(root, summary);
                         append_log_utf8("[UNDO] " + summary + "\n");
@@ -734,7 +850,10 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             auto cfg = read_config_from_ui();
             save_config(cfg);
             if (g_busy) {
-                if (MessageBoxW(h, L"Úloha ještě běží. Opravdu ukončit program?", L"Ukončení", MB_YESNO | MB_ICONWARNING) != IDYES)
+                if (MessageBoxW(h,
+                        g_lang_cur == 1 ? L"A task is still running. Really exit?" : L"Úloha ještě běží. Opravdu ukončit program?",
+                        g_lang_cur == 1 ? L"Exit" : L"Ukončení",
+                        MB_YESNO | MB_ICONWARNING) != IDYES)
                     return 0;
                 InterlockedExchange(&g_stop, 1);
             }
@@ -777,7 +896,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
     HWND hwnd = CreateWindowExW(
         WS_EX_ACCEPTFILES,
         L"FotoFiltrAIWnd",
-        L"FotoFiltr AI v2.1 — Filtrování fotek s lokální AI",
+        L"FotoFiltr AI v2.3 — Filtrování fotek s lokální AI",
         WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT, w, h,
         nullptr, nullptr, hi, nullptr);
