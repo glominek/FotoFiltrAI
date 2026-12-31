@@ -54,6 +54,8 @@ struct AppConfig {
     bool use_ai_verify = true;
     bool disable_thinking = true;
     bool open_html_after = true;
+    bool generate_reports = true;
+    int language = 0;       // 0=Čeština (CZ), 1=English (EN)
 };
 
 // Returns true if folder name is one of our generated output folders.

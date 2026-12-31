@@ -266,12 +266,12 @@ SimilarityResult compare_signatures(const ImageSig& a, const ImageSig& b, Sensit
     res.score = static_cast<int>(std::round(std::clamp(score_d, 0.0, 100.0)));
 
     // Thresholds tuned by sensitivity
-    int max_ph = 10, max_dh = 10, min_score = 72, border_score = 56;
-    float max_col = 28.0f;
+    int max_ph = 12, max_dh = 13, min_score = 68, border_score = 52;
+    float max_col = 34.0f;
     if (sens == Sensitivity::Strict) {
-        max_ph = 6; max_dh = 6; max_col = 18.0f; min_score = 82; border_score = 68;
+        max_ph = 8; max_dh = 8; max_col = 22.0f; min_score = 78; border_score = 64;
     } else if (sens == Sensitivity::Aggressive) {
-        max_ph = 14; max_dh = 14; max_col = 38.0f; min_score = 64; border_score = 50;
+        max_ph = 16; max_dh = 16; max_col = 42.0f; min_score = 60; border_score = 46;
     }
 
     bool strong_same = (res.phash_dist <= max_ph && res.dhash_dist <= max_dh && res.color_diff <= max_col && aspect_ratio <= 1.08);
@@ -429,18 +429,18 @@ SharpnessResult analyze_sharpness(const Img& img, Sensitivity sens) {
     out.angle_conc = (angle_w_sum > 1e-6) ? std::sqrt(sum_cos2 * sum_cos2 + sum_sin2 * sum_sin2) / angle_w_sum : 0.0;
 
     // Thresholds tuned against Modified Laplacian + Tenengrad scale at 960px normalized size.
-    // Borderline items are always sent to local AI when "AI ověření" is enabled.
-    double blur_thr = 20.0, border_thr = 30.0;
-    double motion_score_cap = 75.0;
+    // Borderline items are always sent to local AI when "AI ověření" / "AI verification" is enabled.
+    double blur_thr = 28.0, border_thr = 45.0;
+    double motion_score_cap = 115.0;
     if (sens == Sensitivity::Strict) {
-        blur_thr = 14.0; border_thr = 24.0; motion_score_cap = 55.0;
+        blur_thr = 20.0; border_thr = 34.0; motion_score_cap = 85.0;
     } else if (sens == Sensitivity::Aggressive) {
-        blur_thr = 25.0; border_thr = 38.0; motion_score_cap = 95.0;
+        blur_thr = 34.0; border_thr = 55.0; motion_score_cap = 135.0;
     }
 
     // Real camera-shake motion blur smears detail along ONE axis across the frame while leaving
     // orthogonal edges softer than razor-sharp architecture (like blinds at score 150-250+).
-    bool motion_hit = (cohs.size() >= 10 && out.motion_coherence > 0.78 && out.angle_conc > 0.72 && out.score < motion_score_cap);
+    bool motion_hit = (cohs.size() >= 8 && out.motion_coherence > 0.72 && out.angle_conc > 0.62 && out.score < motion_score_cap);
 
     out.valid = true;
     if (motion_hit) {
@@ -794,11 +794,12 @@ bool is_panorama_pair(const float* a, const float* b, int* shift_out) {
     int s = 0, s2 = 0;
     double r = match_gray64(a, b, 8, 8, &s);
     if (r >= 0.90 && s < 6) return false; // virtually identical framing, not a pano
-    double rh = match_gray64(a, b, 52, 6, &s);
-    double rv = match_gray64(a, b, 6, 52, &s2);
+    double rh = match_gray64(a, b, 45, 5, &s);
+    double rv = match_gray64(a, b, 5, 45, &s2);
     if (rv > rh) { rh = rv; s = s2; }
     if (shift_out) *shift_out = s;
-    return rh >= 0.78 && s >= 7;
+    // Require strong overlap correlation (>= 0.86) and substantial pan (10..45 cells = 15..70% shift)
+    return rh >= 0.86 && s >= 10 && s <= 45;
 }
 
 } // namespace ff

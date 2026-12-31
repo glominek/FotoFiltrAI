@@ -135,7 +135,9 @@ int read_ini_int(const std::wstring& ini, const wchar_t* key, int def) {
 bool is_output_folder_name(const std::wstring& name) {
     static const wchar_t* kSkip[] = {
         L"_Podobne", L"_Roztridene", L"_Rozmazane", L"_Serie",
-        L"_Expozice", L"_Horsi", L"_Filtr_AI", L"_Ke_Kontrole", nullptr
+        L"_Expozice", L"_Horsi", L"_Filtr_AI", L"_Ke_Kontrole",
+        L"_Similar", L"_Sorted", L"_Blurry", L"_Series",
+        L"_Exposure", L"_Worse", L"_AI_Filter", L"_Review", nullptr
     };
     for (size_t i = 0; kSkip[i]; ++i) {
         if (_wcsicmp(name.c_str(), kSkip[i]) == 0) return true;
@@ -247,8 +249,9 @@ void record_report_only(
 bool write_reports(const MoveJournal& journal, std::wstring* html_path_out) {
     if (journal.entries.empty()) return false;
 
-    // 1. Write UTF-8 BOM CSV report (Excel-friendly with semicolon delimiter)
-    std::wstring csv_path = journal.root + L"\\_FotoFiltr_report.csv";
+    // 1. Write UTF-8 BOM CSV report (timestamped so older reports are never overwritten)
+    std::wstring suffix = utf8_to_wide("_" + journal.session_id + "_" + sanitize_folder_name(journal.mode_name, "run"));
+    std::wstring csv_path = journal.root + L"\\_FotoFiltr_report" + suffix + L".csv";
     {
         std::wstring lp = win_long_path(csv_path);
         HANDLE h = CreateFileW(lp.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -270,8 +273,8 @@ bool write_reports(const MoveJournal& journal, std::wstring* html_path_out) {
         }
     }
 
-    // 2. Write self-contained dark-mode HTML visual gallery
-    std::wstring html_path = journal.root + L"\\_FotoFiltr_galerie.html";
+    // 2. Write self-contained dark-mode HTML visual gallery (timestamped)
+    std::wstring html_path = journal.root + L"\\_FotoFiltr_galerie" + suffix + L".html";
     {
         std::string html;
         html.reserve(8192 + journal.entries.size() * 600);
@@ -485,6 +488,8 @@ AppConfig load_config() {
     c.use_ai_verify = read_ini_int(ini, L"UseAiVerify", 1) != 0;
     c.disable_thinking = read_ini_int(ini, L"DisableThinking", 1) != 0;
     c.open_html_after = read_ini_int(ini, L"OpenHtmlAfter", 1) != 0;
+    c.generate_reports = read_ini_int(ini, L"GenerateReports", 1) != 0;
+    c.language = std::clamp(read_ini_int(ini, L"Language", 0), 0, 1);
     return c;
 }
 
@@ -506,6 +511,8 @@ void save_config(const AppConfig& c) {
     write_ini_str(ini, L"UseAiVerify", c.use_ai_verify ? "1" : "0");
     write_ini_str(ini, L"DisableThinking", c.disable_thinking ? "1" : "0");
     write_ini_str(ini, L"OpenHtmlAfter", c.open_html_after ? "1" : "0");
+    write_ini_str(ini, L"GenerateReports", c.generate_reports ? "1" : "0");
+    write_ini_str(ini, L"Language", std::to_string(c.language));
 }
 
 } // namespace ff

@@ -650,21 +650,22 @@ void run_series(WorkflowMode mode, std::vector<MediaFile>& files, const AppConfi
                 const Shot& b = shots[run_end];
                 int sh = 0;
                 if (!a.ok || !b.ok || !same_dir(files[a.idx].path, files[b.idx].path) ||
-                    b.t < a.t || (b.t - a.t) > 60000000ULL || ((a.w > a.h) != (b.w > b.h)) ||
-                    match_gray64(a.g64.data(), b.g64.data(), 8, 8, &sh) < 0.65)
+                    b.t < a.t || (b.t - a.t) > 50000000ULL || ((a.w > a.h) != (b.w > b.h)) ||
+                    match_gray64(a.g64.data(), b.g64.data(), 6, 6, &sh) < 0.78)
                     break;
                 ++run_end;
             }
             size_t len = run_end - k;
             if ((fixed_n == 0 && len >= 3) || (fixed_n > 0 && len >= static_cast<size_t>(fixed_n))) {
                 size_t take = (fixed_n > 0) ? static_cast<size_t>(fixed_n) : len;
-                // Check distinct brightness steps across the bracket
+                // Real HDR brackets have distinct, wide exposure steps (not slight cloud/AE drift)
                 std::vector<double> lumas;
                 for (size_t j = k; j < k + take; ++j) lumas.push_back(shots[j].mean_luma);
                 std::sort(lumas.begin(), lumas.end());
-                bool distinct = true;
-                for (size_t j = 1; j < lumas.size(); ++j) {
-                    if (lumas[j] - lumas[j - 1] < 6.0) { distinct = false; break; }
+                double spread = lumas.back() - lumas.front();
+                bool distinct = (spread >= 32.0);
+                for (size_t j = 1; j < lumas.size() && distinct; ++j) {
+                    if (lumas[j] - lumas[j - 1] < 14.0) distinct = false;
                 }
                 if (distinct) {
                     ++groups;
@@ -672,7 +673,7 @@ void run_series(WorkflowMode mode, std::vector<MediaFile>& files, const AppConfi
                     swprintf(sub, 64, L"_Serie\\hdr_%04d", groups);
                     std::string label = "hdr_" + std::to_string(groups) + " (" + std::to_string(take) + " ks)";
                     for (size_t j = k; j < k + take; ++j) {
-                        move_to_subdir(journal, sub, files[shots[j].idx].path, label, "jas " + fmt1(shots[j].mean_luma), "HDR bracketing série");
+                        move_to_subdir(journal, sub, files[shots[j].idx].path, label, "jas " + fmt1(shots[j].mean_luma), "HDR bracketing series");
                     }
                     k += take;
                     continue;
@@ -688,10 +689,11 @@ void run_series(WorkflowMode mode, std::vector<MediaFile>& files, const AppConfi
         // Two-stage Macro Focus-Stack detection:
         // 1. Cluster consecutive burst shots with near-identical framing anchored to BOTH
         //    the previous frame and the cluster start (prevents panorama drift and drops no middle frames).
-        // 2. Verify across the ENTIRE cluster that focus genuinely shifts between at least 2 shots.
+        // 2. Require at least 6 shots and verify across the ENTIRE cluster that focus shifts across >= 2 planes.
         const ULONGLONG max_gap = (sens == Sensitivity::Strict) ? 20000000ULL
                                 : (sens == Sensitivity::Balanced) ? 40000000ULL
                                                                   : 60000000ULL; // 2s / 4s / 6s
+        const size_t min_macro_shots = 6;
         size_t start = 0;
         while (start < shots.size() && !stopped(cb)) {
             if (!shots[start].ok) { ++start; continue; }
@@ -718,7 +720,7 @@ void run_series(WorkflowMode mode, std::vector<MediaFile>& files, const AppConfi
                 ++end;
             }
             size_t cnt = end - start;
-            if (cnt >= 2) {
+            if (cnt >= min_macro_shots) {
                 std::vector<std::array<double, 16>> fmaps;
                 fmaps.reserve(cnt);
                 for (size_t j = start; j < end; ++j) fmaps.push_back(shots[j].foc);
@@ -734,7 +736,7 @@ void run_series(WorkflowMode mode, std::vector<MediaFile>& files, const AppConfi
                                             "/64, ostrost " + fmt1(max_ratio) + "x (" + std::to_string(winners) + " rovin)";
                     cb.log(label + ": " + std::to_string(cnt) + " fotek — " + score_txt + "\n");
                     for (size_t j = start; j < end; ++j) {
-                        move_to_subdir(journal, sub, files[shots[j].idx].path, label, score_txt, "Makro focus-stack série");
+                        move_to_subdir(journal, sub, files[shots[j].idx].path, label, score_txt, "Macro focus-stack series");
                     }
                 }
             }
@@ -744,6 +746,7 @@ void run_series(WorkflowMode mode, std::vector<MediaFile>& files, const AppConfi
         return;
     }
 
+    // Panorama: require at least 3 overlapping sharp frames to eliminate casual 2-shot coincidences
     for (size_t start = 0, k = 1; k <= shots.size() && !stopped(cb); ++k) {
         bool link = false;
         if (k < shots.size()) {
@@ -758,14 +761,14 @@ void run_series(WorkflowMode mode, std::vector<MediaFile>& files, const AppConfi
             }
         }
         if (link) continue;
-        if (k - start > 1) {
+        if (k - start >= 3) {
             ++groups;
             wchar_t sub[64];
             swprintf(sub, 64, L"_Serie\\panorama_%04d", groups);
             std::string label = "panorama_" + std::to_string(groups);
             cb.log(label + ": " + std::to_string(k - start) + " fotek\n");
             for (size_t j = start; j < k; ++j) {
-                move_to_subdir(journal, sub, files[shots[j].idx].path, label, "", "Panorama série");
+                move_to_subdir(journal, sub, files[shots[j].idx].path, label, "", "Panorama series");
             }
         }
         start = k;
@@ -831,12 +834,11 @@ WorkflowSummary run_workflow(
         }
     }
 
-    if (!journal.entries.empty()) {
+    if (cfg.generate_reports && !journal.entries.empty()) {
         std::wstring html_path;
         if (write_reports(journal, &html_path)) {
             sum.html_report_path = html_path;
             cb.log("Uložen HTML náhled: " + wide_to_utf8(html_path) + "\n");
-            cb.log("Uložen CSV report: " + wide_to_utf8(root_folder + L"\\_FotoFiltr_report.csv") + "\n");
         }
     }
 

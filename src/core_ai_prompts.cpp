@@ -138,7 +138,7 @@ std::string make_classify_prompt(const std::vector<std::string>& categories) {
     return "Analyze this image carefully and answer ONLY with one valid JSON object, no markdown, no extra text:\n"
            "{\"has_text\": true/false, \"category\": \"<one of: " + cat_list + ">\", "
            "\"quality\": <integer 1-10>, \"blurry\": true/false, \"confidence\": <integer 0-100>, "
-           "\"reason\": \"<short Czech explanation max 10 words>\"}\n"
+           "\"reason\": \"<short English explanation max 10 words>\"}\n"
            "Rules:\n"
            "- has_text=true ONLY if readable text (signs, documents, subtitles, UI, receipts, labels) is clearly visible.\n"
            "- blurry=true if the main subject is out of focus or motion-blurred (intentional background bokeh is NOT blurry).\n"
@@ -146,10 +146,10 @@ std::string make_classify_prompt(const std::vector<std::string>& categories) {
 }
 
 std::string make_custom_filter_prompt(const std::string& user_condition_cz) {
-    return "Evaluate whether this image matches the following user condition (in Czech):\n"
+    return "Evaluate whether this image matches the following user condition (may be in Czech or English):\n"
            "CONDITION: \"" + user_condition_cz + "\"\n\n"
            "Answer ONLY with one valid JSON object, no markdown, no extra text:\n"
-           "{\"match\": true/false, \"confidence\": <integer 0-100>, \"reason\": \"<short Czech explanation max 12 words>\"}\n"
+           "{\"match\": true/false, \"confidence\": <integer 0-100>, \"reason\": \"<short English explanation max 12 words>\"}\n"
            "Be accurate and conservative: set match=true only if the condition is clearly satisfied.";
 }
 
@@ -162,10 +162,10 @@ std::string make_blur_verify_prompt(double local_score, bool motion_hint) {
     return "Inspect the MAIN SUBJECT sharpness in this photo carefully.\n" + hint + "\n"
            "Answer ONLY with one valid JSON object, no markdown, no extra text:\n"
            "{\"is_blurry\": true/false, \"kind\": \"<ostra|pohybove_rozmazani|neostre|bokeh_zamerne>\", "
-           "\"confidence\": <integer 0-100>, \"reason\": \"<short Czech explanation max 10 words>\"}\n"
+           "\"confidence\": <integer 0-100>, \"reason\": \"<short English explanation max 10 words>\"}\n"
            "Rules:\n"
            "- If the main subject (person, face, eye, animal, building, flower, object) is sharp and only background/sky is soft, is_blurry MUST be false.\n"
-           "- Set is_blurry=true ONLY if the photo is genuinely spoiled by focus miss or camera shake.";
+           "- Set is_blurry=true ONLY if the photo is genuinely spoiled by focus miss, motion blur, or camera shake.";
 }
 
 std::string make_exposure_verify_prompt(const std::string& local_hint, double mean_luma, double over_pct, double under_pct) {
@@ -176,7 +176,7 @@ std::string make_exposure_verify_prompt(const std::string& local_hint, double me
            + std::string(buf) + "\n"
            "Answer ONLY with one valid JSON object, no markdown, no extra text:\n"
            "{\"is_bad\": true/false, \"kind\": \"<ok|preexponovane|podexponovane|zamerne_svetle|zamerne_tmave>\", "
-           "\"confidence\": <integer 0-100>, \"reason\": \"<short Czech explanation max 10 words>\"}\n"
+           "\"confidence\": <integer 0-100>, \"reason\": \"<short English explanation max 10 words>\"}\n"
            "Set is_bad=true ONLY if important subject detail is ruined by severe overexposure or underexposure.";
 }
 
@@ -184,9 +184,9 @@ std::string make_pair_verify_prompt() {
     return "Compare Image 1 (first) and Image 2 (second).\n"
            "Answer ONLY with one valid JSON object, no markdown, no extra text:\n"
            "{\"same_scene\": true/false, \"near_duplicate\": true/false, \"better\": <0|1|2>, "
-           "\"confidence\": <integer 0-100>, \"reason\": \"<short Czech explanation max 12 words>\"}\n"
+           "\"confidence\": <integer 0-100>, \"reason\": \"<short English explanation max 12 words>\"}\n"
            "Rules:\n"
-           "- near_duplicate=true if they show the same photo/burst/crop/edited version (could delete one).\n"
+           "- near_duplicate=true if they show the same photo/burst/crop/edited version (even if the subject moved slightly).\n"
            "- better=1 if Image 1 is clearly sharper/better exposed/better expression (eyes open!), better=2 if Image 2, better=0 if equal.";
 }
 
@@ -195,7 +195,7 @@ std::string make_best_pick_prompt(size_t count) {
            "Choose the single BEST photo to keep considering: 1) sharpness on the main subject/faces, 2) eyes open & natural expression, "
            "3) exposure & framing, 4) no motion blur or obstructions.\n"
            "Answer ONLY with one valid JSON object, no markdown, no extra text:\n"
-           "{\"best\": <integer 1.." + std::to_string(count) + ">, \"confidence\": <integer 0-100>, \"reason\": \"<short Czech explanation max 14 words>\"}";
+           "{\"best\": <integer 1.." + std::to_string(count) + ">, \"confidence\": <integer 0-100>, \"reason\": \"<short English explanation max 14 words>\"}";
 }
 
 ClassifyResult parse_classify_reply(const std::string& content, const std::vector<std::string>& categories) {
