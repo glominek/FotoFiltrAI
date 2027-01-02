@@ -137,9 +137,15 @@ bool is_output_folder_name(const std::wstring& name) {
         L"_Podobne", L"_Roztridene", L"_Rozmazane", L"_Serie",
         L"_Expozice", L"_Horsi", L"_Filtr_AI", L"_Ke_Kontrole",
         L"_Similar", L"_Sorted", L"_Blurry", L"_Series",
-        L"_Exposure", L"_Worse", L"_AI_Filter", L"_Review", nullptr
+        L"_Exposure", L"_Worse", L"_AI_Filter", L"_Review",
+        L"_Similares", L"_Desenfocadas", L"_Exposicion", L"_Revision",
+        L"_Peores", L"_Clasificadas", L"_Filtro_IA",
+        L"_Похожие", L"_Размытые", L"_Экспозиция", L"_На_проверку",
+        L"_Худшие", L"_Отсортированные", L"_Фильтр_ИИ", L"_Серии",
+        L"_類似写真", L"_ぼけ写真", L"_露出", L"_要確認", L"_低評価",
+        L"_分類済み", L"_AIフィルター", L"_シリーズ"
     };
-    for (size_t i = 0; kSkip[i]; ++i) {
+    for (size_t i = 0; i < sizeof(kSkip) / sizeof(kSkip[0]); ++i) {
         if (_wcsicmp(name.c_str(), kSkip[i]) == 0) return true;
     }
     return false;
@@ -248,7 +254,7 @@ void record_report_only(
 
 bool write_reports(const MoveJournal& journal, std::wstring* html_path_out) {
     if (journal.entries.empty()) return false;
-    bool en = (journal.language == 1);
+    bool en = (journal.language != 0);
 
     // 1. Write UTF-8 BOM CSV report (timestamped so older reports are never overwritten)
     std::wstring suffix = utf8_to_wide("_" + journal.session_id + "_" + sanitize_folder_name(journal.mode_name, "run"));
@@ -492,7 +498,7 @@ AppConfig load_config() {
     c.disable_thinking = read_ini_int(ini, L"DisableThinking", 1) != 0;
     c.open_html_after = read_ini_int(ini, L"OpenHtmlAfter", 1) != 0;
     c.generate_reports = read_ini_int(ini, L"GenerateReports", 1) != 0;
-    c.language = std::clamp(read_ini_int(ini, L"Language", 0), 0, 1);
+    c.language = std::clamp(read_ini_int(ini, L"Language", 1), 0, 4);
     return c;
 }
 

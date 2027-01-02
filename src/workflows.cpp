@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <map>
 #include <shellapi.h>
 
@@ -76,36 +77,78 @@ bool stopped(const WorkflowCallbacks& cb) {
     return cb.stop_flag && (*cb.stop_flag != 0);
 }
 
-// Language-aware output folder helpers (0 = CZ, 1 = EN)
-std::wstring dir_similar(bool en, int gnum) {
+// Language-aware output folder helpers (0 = CZ, 1 = EN, 2 = ES, 3 = RU, 4 = JA)
+std::wstring dir_similar(int lang, int gnum) {
     wchar_t sub[64];
-    swprintf(sub, 64, en ? L"_Similar\\group_%04d" : L"_Podobne\\skupina_%04d", gnum);
+    const wchar_t* root = lang == 0 ? L"_Podobne" : lang == 2 ? L"_Similares" :
+                          lang == 3 ? L"_Похожие" : lang == 4 ? L"_類似写真" : L"_Similar";
+    const wchar_t* group = lang == 0 ? L"skupina" : lang == 2 ? L"grupo" :
+                           lang == 3 ? L"группа" : lang == 4 ? L"グループ" : L"group";
+    swprintf(sub, 64, L"%ls\\%ls_%04d", root, group, gnum);
     return sub;
 }
-std::wstring dir_blurry(bool en, bool motion) {
-    if (en) return motion ? L"_Blurry\\motion" : L"_Blurry\\blurry";
-    return motion ? L"_Rozmazane\\pohybove" : L"_Rozmazane\\rozmazane";
+std::wstring dir_blurry(int lang, bool motion) {
+    if (lang == 0) return motion ? L"_Rozmazane\\pohybove" : L"_Rozmazane\\rozmazane";
+    if (lang == 2) return motion ? L"_Desenfocadas\\movimiento" : L"_Desenfocadas\\desenfocadas";
+    if (lang == 3) return motion ? L"_Размытые\\смазанные" : L"_Размытые\\нечеткие";
+    if (lang == 4) return motion ? L"_ぼけ写真\\手ブレ" : L"_ぼけ写真\\ピンぼけ";
+    return motion ? L"_Blurry\\motion" : L"_Blurry\\blurry";
 }
-std::wstring dir_exposure(bool en, bool under) {
-    if (en) return under ? L"_Exposure\\underexposed" : L"_Exposure\\overexposed";
-    return under ? L"_Expozice\\podexponovane" : L"_Expozice\\preexponovane";
+std::wstring dir_exposure(int lang, bool under) {
+    if (lang == 0) return under ? L"_Expozice\\podexponovane" : L"_Expozice\\preexponovane";
+    if (lang == 2) return under ? L"_Exposicion\\subexpuestas" : L"_Exposicion\\sobreexpuestas";
+    if (lang == 3) return under ? L"_Экспозиция\\недоэкспонированные" : L"_Экспозиция\\переэкспонированные";
+    if (lang == 4) return under ? L"_露出\\露出不足" : L"_露出\\露出過多";
+    return under ? L"_Exposure\\underexposed" : L"_Exposure\\overexposed";
 }
-std::wstring dir_review(bool en, const wchar_t* cz_sub, const wchar_t* en_sub) {
-    return std::wstring(en ? L"_Review\\" : L"_Ke_Kontrole\\") + (en ? en_sub : cz_sub);
+std::wstring dir_review(int lang, const wchar_t* kind) {
+    const wchar_t* root = lang == 0 ? L"_Ke_Kontrole" : lang == 2 ? L"_Revision" :
+                          lang == 3 ? L"_На_проверку" : lang == 4 ? L"_要確認" : L"_Review";
+    const wchar_t* sub = kind;
+    if (wcscmp(kind, L"blurry") == 0) {
+        sub = lang == 0 ? L"rozmazane" : lang == 2 ? L"desenfoque" : lang == 3 ? L"размытие" : lang == 4 ? L"ぼけ" : L"blurry";
+    } else if (wcscmp(kind, L"exposure") == 0) {
+        sub = lang == 0 ? L"expozice" : lang == 2 ? L"exposicion" : lang == 3 ? L"экспозиция" : lang == 4 ? L"露出" : L"exposure";
+    } else if (wcscmp(kind, L"sorted") == 0) {
+        sub = lang == 0 ? L"trideni" : lang == 2 ? L"clasificacion" : lang == 3 ? L"сортировка" : lang == 4 ? L"分類" : L"sorted";
+    } else if (wcscmp(kind, L"ai_filter") == 0) {
+        sub = lang == 0 ? L"filtr_ai" : lang == 2 ? L"filtro_ia" : lang == 3 ? L"фильтр_ии" : lang == 4 ? L"AIフィルター" : L"ai_filter";
+    }
+    return std::wstring(root) + L"\\" + sub;
 }
-std::wstring dir_worse(bool en, const std::wstring& best_stem) {
-    return std::wstring(en ? L"_Worse\\" : L"_Horsi\\") + best_stem;
+std::wstring dir_worse(int lang, const std::wstring& best_stem) {
+    const wchar_t* root = lang == 0 ? L"_Horsi" : lang == 2 ? L"_Peores" :
+                          lang == 3 ? L"_Худшие" : lang == 4 ? L"_低評価" : L"_Worse";
+    return std::wstring(root) + L"\\" + best_stem;
 }
-std::wstring dir_sorted(bool en, bool has_text, const std::string& category) {
-    if (en) return std::wstring(L"_Sorted\\") + (has_text ? L"with_text\\" : L"no_text\\") + utf8_to_wide(category);
-    return std::wstring(L"_Roztridene\\") + (has_text ? L"s_textem\\" : L"bez_textu\\") + utf8_to_wide(category);
+std::wstring dir_sorted(int lang, bool has_text, const std::string& category) {
+    const wchar_t* root = lang == 0 ? L"_Roztridene" : lang == 2 ? L"_Clasificadas" :
+                          lang == 3 ? L"_Отсортированные" : lang == 4 ? L"_分類済み" : L"_Sorted";
+    const wchar_t* text = lang == 0 ? (has_text ? L"s_textem" : L"bez_textu") :
+                          lang == 2 ? (has_text ? L"con_texto" : L"sin_texto") :
+                          lang == 3 ? (has_text ? L"с_текстом" : L"без_текста") :
+                          lang == 4 ? (has_text ? L"テキストあり" : L"テキストなし") :
+                                      (has_text ? L"with_text" : L"no_text");
+    return std::wstring(root) + L"\\" + text + L"\\" + utf8_to_wide(category);
 }
-std::wstring dir_ai_filter(bool en) {
-    return en ? L"_AI_Filter\\matched" : L"_Filtr_AI\\vyhovuje";
+std::wstring dir_ai_filter(int lang) {
+    if (lang == 0) return L"_Filtr_AI\\vyhovuje";
+    if (lang == 2) return L"_Filtro_IA\\coinciden";
+    if (lang == 3) return L"_Фильтр_ИИ\\совпадения";
+    if (lang == 4) return L"_AIフィルター\\一致";
+    return L"_AI_Filter\\matched";
 }
-std::wstring dir_series(bool en, const wchar_t* kind, int gnum) {
+std::wstring dir_series(int lang, const wchar_t* kind, int gnum) {
     wchar_t sub[64];
-    swprintf(sub, 64, en ? L"_Series\\%ls_%04d" : L"_Serie\\%ls_%04d", kind, gnum);
+    const wchar_t* root = lang == 0 ? L"_Serie" : lang == 3 ? L"_Серии" :
+                          lang == 4 ? L"_シリーズ" : L"_Series";
+    const wchar_t* localized_kind = kind;
+    if (wcscmp(kind, L"macro") == 0) {
+        localized_kind = lang == 0 ? L"makro" : lang == 3 ? L"макро" : lang == 4 ? L"マクロ" : L"macro";
+    } else if (wcscmp(kind, L"panorama") == 0) {
+        localized_kind = lang == 0 ? L"panorama" : lang == 2 ? L"panoramica" : lang == 3 ? L"панорама" : lang == 4 ? L"パノラマ" : L"panorama";
+    }
+    swprintf(sub, 64, L"%ls\\%ls_%04d", root, localized_kind, gnum);
     return sub;
 }
 
@@ -213,7 +256,7 @@ void run_exact(std::vector<MediaFile>& files, MoveJournal& journal, const Workfl
 
 // ---------- 2. Similar Photos (pHash + dHash + Color + Keypoint RANSAC + Union-Find + optional AI) ----------
 void run_similar(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJournal& journal, const WorkflowCallbacks& cb) {
-    bool en = (cfg.language == 1);
+    bool en = (cfg.language != 0);
     size_t n = files.size();
     std::vector<ImageSig> sigs(n);
     std::vector<FeatureSet> feats(n);
@@ -297,7 +340,7 @@ void run_similar(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJourna
     for (const auto& kv : groups) {
         if (kv.second.size() < 2) continue;
         ++gnum;
-        std::wstring sub = dir_similar(en, gnum);
+        std::wstring sub = dir_similar(cfg.language, gnum);
         std::string label = (en ? "group_" : "skupina_") + std::to_string(gnum) + " (" + std::to_string(kv.second.size()) + (en ? " pcs)" : " ks)");
         cb.log((en ? "Group " : "Skupina ") + std::to_string(gnum) + ": " + std::to_string(kv.second.size()) +
                (en ? " similar files\n" : " podobných souborů\n"));
@@ -311,7 +354,7 @@ void run_similar(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJourna
 
 // ---------- 3. Blur Filter (Local math + optional AI confirmation on flagged/borderline) ----------
 void run_blur(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJournal& journal, const WorkflowCallbacks& cb) {
-    bool en = (cfg.language == 1);
+    bool en = (cfg.language != 0);
     Sensitivity sens = static_cast<Sensitivity>(cfg.sensitivity);
     AiEndpoint ep = endpoint_from_cfg(cfg);
     bool ai_ok = cfg.use_ai_verify;
@@ -379,13 +422,13 @@ void run_blur(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJournal& 
                         continue;
                     }
                     if (br.confidence < cfg.min_confidence) {
-                        move_to_subdir(journal, dir_review(en, L"rozmazane", L"blurry"), files[i].path,
+                        move_to_subdir(journal, dir_review(cfg.language, L"blurry"), files[i].path,
                                        en ? "uncertain_blur" : "nejiste_rozmazane", score_txt,
                                        "AI (low conf): " + br.reason, br.confidence, true);
                         continue;
                     }
                     bool is_motion = (br.kind.find("pohyb") != std::string::npos || br.kind.find("motion") != std::string::npos);
-                    std::wstring sub = dir_blurry(en, is_motion);
+                    std::wstring sub = dir_blurry(cfg.language, is_motion);
                     cb.log((en ? "Blurry (" : "Rozmazaná (") + std::to_string(br.confidence) + "%): " + wide_to_utf8(base_name(files[i].path)) + " — " + br.reason + "\n");
                     move_to_subdir(journal, sub, files[i].path, br.kind, score_txt, "AI: " + br.reason, br.confidence, false);
                     continue;
@@ -395,13 +438,13 @@ void run_blur(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJournal& 
 
         // Local-only fallback
         if (sh.is_blurry) {
-            std::wstring sub = dir_blurry(en, sh.is_motion_blur);
+            std::wstring sub = dir_blurry(cfg.language, sh.is_motion_blur);
             cb.log((en ? "Blurry (" : "Rozmazaná (") + score_txt + "): " + wide_to_utf8(base_name(files[i].path)) + "\n");
             move_to_subdir(journal, sub, files[i].path,
                            sh.is_motion_blur ? (en ? "motion" : "pohybove") : (en ? "blurry" : "rozmazane"),
                            score_txt, sh.reason, -1, false);
         } else {
-            move_to_subdir(journal, dir_review(en, L"rozmazane", L"blurry"), files[i].path,
+            move_to_subdir(journal, dir_review(cfg.language, L"blurry"), files[i].path,
                            en ? "maybe_blurry" : "mozna_rozmazana", score_txt, sh.reason, -1, true);
         }
     }
@@ -412,7 +455,7 @@ void run_blur(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJournal& 
 
 // ---------- 4. Exposure Filter (Histogram + RGB clip + optional AI verification) ----------
 void run_exposure(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJournal& journal, const WorkflowCallbacks& cb) {
-    bool en = (cfg.language == 1);
+    bool en = (cfg.language != 0);
     Sensitivity sens = static_cast<Sensitivity>(cfg.sensitivity);
     AiEndpoint ep = endpoint_from_cfg(cfg);
     bool ai_ok = cfg.use_ai_verify;
@@ -453,11 +496,11 @@ void run_exposure(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJourn
                         continue;
                     }
                     if (er.confidence < cfg.min_confidence) {
-                        move_to_subdir(journal, dir_review(en, L"expozice", L"exposure"), files[i].path, er.kind, score_txt, "AI (low conf): " + er.reason, er.confidence, true);
+                        move_to_subdir(journal, dir_review(cfg.language, L"exposure"), files[i].path, er.kind, score_txt, "AI (low conf): " + er.reason, er.confidence, true);
                         continue;
                     }
                     bool is_under = (er.kind.find("pod") != std::string::npos || er.kind.find("under") != std::string::npos);
-                    move_to_subdir(journal, dir_exposure(en, is_under), files[i].path, er.kind, score_txt, "AI: " + er.reason, er.confidence, false);
+                    move_to_subdir(journal, dir_exposure(cfg.language, is_under), files[i].path, er.kind, score_txt, "AI: " + er.reason, er.confidence, false);
                     continue;
                 }
             }
@@ -465,12 +508,12 @@ void run_exposure(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJourn
 
         // Local-only fallback
         if (ex.kind == ExposureKind::HighKeyCheck || ex.kind == ExposureKind::LowKeyCheck) {
-            move_to_subdir(journal, dir_review(en, L"expozice", L"exposure"), files[i].path,
+            move_to_subdir(journal, dir_review(cfg.language, L"exposure"), files[i].path,
                            en ? "check_sharp_subject" : "zkontrolovat_ostry_objekt", score_txt, ex.reason, -1, true);
         } else if (ex.kind == ExposureKind::Overexposed) {
-            move_to_subdir(journal, dir_exposure(en, false), files[i].path, en ? "overexposed" : "preexponovane", score_txt, ex.reason, -1, false);
+            move_to_subdir(journal, dir_exposure(cfg.language, false), files[i].path, en ? "overexposed" : "preexponovane", score_txt, ex.reason, -1, false);
         } else {
-            move_to_subdir(journal, dir_exposure(en, true), files[i].path, en ? "underexposed" : "podexponovane", score_txt, ex.reason, -1, false);
+            move_to_subdir(journal, dir_exposure(cfg.language, true), files[i].path, en ? "underexposed" : "podexponovane", score_txt, ex.reason, -1, false);
         }
     }
     cb.log("\n" + std::string(en ? "Done. Bad exposure: " : "Hotovo. Špatná expozice: ") + std::to_string(journal.moved_count) +
@@ -480,7 +523,7 @@ void run_exposure(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJourn
 
 // ---------- 5. Classify (Text + Category + Quality + Confidence routing) ----------
 void run_classify(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJournal& journal, const WorkflowCallbacks& cb) {
-    bool en = (cfg.language == 1);
+    bool en = (cfg.language != 0);
     auto cats = parse_categories(cfg.categories);
     std::string prompt = make_classify_prompt(cats);
     AiEndpoint ep = endpoint_from_cfg(cfg);
@@ -511,17 +554,17 @@ void run_classify(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJourn
         auto cls = parse_classify_reply(reply, cats);
         if (!cls.ok) {
             cb.log((en ? "Unparsed reply for " : "Nerozpoznaná odpověď pro ") + wide_to_utf8(base_name(files[i].path)) + ": " + reply.substr(0, 140) + "\n");
-            move_to_subdir(journal, dir_review(en, L"trideni", L"sorted"), files[i].path, en ? "unreadable_reply" : "necititelna_odpoved", "", reply.substr(0, 120), 0, true);
+            move_to_subdir(journal, dir_review(cfg.language, L"sorted"), files[i].path, en ? "unreadable_reply" : "necititelna_odpoved", "", reply.substr(0, 120), 0, true);
             continue;
         }
 
         std::string score_txt = (en ? "quality " : "kvalita ") + std::to_string(cls.quality) + "/10" + (cls.is_blurry ? (en ? ", blurry" : ", neostrá") : "");
         std::string label = (en ? (cls.has_text ? "with_text/" : "no_text/") : (cls.has_text ? "s_textem/" : "bez_textu/")) + cls.category;
         if (cls.confidence < cfg.min_confidence) {
-            move_to_subdir(journal, dir_review(en, L"trideni", L"sorted"), files[i].path, label, score_txt, "Low conf: " + cls.reason, cls.confidence, true);
+            move_to_subdir(journal, dir_review(cfg.language, L"sorted"), files[i].path, label, score_txt, "Low conf: " + cls.reason, cls.confidence, true);
             cb.log("? " + wide_to_utf8(base_name(files[i].path)) + " -> " + (en ? "_Review" : "_Ke_Kontrole") + " (" + label + ", " + std::to_string(cls.confidence) + "%)\n");
         } else {
-            std::wstring sub = dir_sorted(en, cls.has_text, cls.category);
+            std::wstring sub = dir_sorted(cfg.language, cls.has_text, cls.category);
             move_to_subdir(journal, sub, files[i].path, label, score_txt, cls.reason, cls.confidence, false);
             cb.log("✓ " + wide_to_utf8(base_name(files[i].path)) + " -> " + label + " (" + std::to_string(cls.confidence) + "%) " + cls.reason + "\n");
         }
@@ -533,7 +576,7 @@ void run_classify(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJourn
 
 // ---------- 6. Custom AI Filter ----------
 void run_custom_filter(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJournal& journal, const WorkflowCallbacks& cb) {
-    bool en = (cfg.language == 1);
+    bool en = (cfg.language != 0);
     std::string cond = trim(cfg.custom_prompt);
     if (cond.empty()) {
         cb.log(en ? "Enter a custom AI filter condition first.\n"
@@ -566,14 +609,14 @@ void run_custom_filter(std::vector<MediaFile>& files, const AppConfig& cfg, Move
         consecutive_errs = 0;
         auto fr = parse_filter_reply(reply);
         if (!fr.ok) {
-            move_to_subdir(journal, dir_review(en, L"filtr_ai", L"ai_filter"), files[i].path, en ? "unreadable_reply" : "necititelna_odpoved", "", reply.substr(0, 120), 0, true);
+            move_to_subdir(journal, dir_review(cfg.language, L"ai_filter"), files[i].path, en ? "unreadable_reply" : "necititelna_odpoved", "", reply.substr(0, 120), 0, true);
             continue;
         }
         if (fr.match && fr.confidence >= cfg.min_confidence) {
-            move_to_subdir(journal, dir_ai_filter(en), files[i].path, en ? "matched" : "vyhovuje", "", fr.reason, fr.confidence, false);
+            move_to_subdir(journal, dir_ai_filter(cfg.language), files[i].path, en ? "matched" : "vyhovuje", "", fr.reason, fr.confidence, false);
             cb.log((en ? "✓ MATCH (" : "✓ VYHOVUJE (") + std::to_string(fr.confidence) + "%): " + wide_to_utf8(base_name(files[i].path)) + " — " + fr.reason + "\n");
         } else if (fr.match || fr.confidence < cfg.min_confidence) {
-            move_to_subdir(journal, dir_review(en, L"filtr_ai", L"ai_filter"), files[i].path,
+            move_to_subdir(journal, dir_review(cfg.language, L"ai_filter"), files[i].path,
                            fr.match ? (en ? "maybe_match" : "mozna_vyhovuje") : (en ? "uncertain" : "nejiste"),
                            "", fr.reason, fr.confidence, true);
         } else {
@@ -660,7 +703,7 @@ bool same_dir(const std::wstring& a, const std::wstring& b) {
 
 // ---------- 7. Pick Best (Burst Grouping + Local Score + Multi-image AI Jury) ----------
 void run_pick_best(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJournal& journal, const WorkflowCallbacks& cb) {
-    bool en = (cfg.language == 1);
+    bool en = (cfg.language != 0);
     Sensitivity sens = static_cast<Sensitivity>(cfg.sensitivity);
     auto shots = load_shots_sorted(files, true, false, sens, en, cb);
     if (stopped(cb)) return;
@@ -723,7 +766,7 @@ void run_pick_best(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJour
             }
 
             std::wstring best_stem = stem_name(files[shots[best_j].idx].path);
-            std::wstring sub = dir_worse(en, best_stem);
+            std::wstring sub = dir_worse(cfg.language, best_stem);
             cb.log((en ? "KEEP: " : "NECHÁM: ") + wide_to_utf8(base_name(files[shots[best_j].idx].path)) +
                    (en ? " (score " : " (skóre ") + fmt1(shots[best_j].local_q) + ") — " + ai_note + "\n");
             record_report_only(journal, "kept", en ? "best" : "nejlepsi", files[shots[best_j].idx].path,
@@ -744,7 +787,7 @@ void run_pick_best(std::vector<MediaFile>& files, const AppConfig& cfg, MoveJour
 
 // ---------- 8, 9, 10. Macro / Panorama / HDR Series ----------
 void run_series(WorkflowMode mode, std::vector<MediaFile>& files, const AppConfig& cfg, MoveJournal& journal, const WorkflowCallbacks& cb) {
-    bool en = (cfg.language == 1);
+    bool en = (cfg.language != 0);
     bool is_pano = (mode == WorkflowMode::PanoramaSeries);
     bool is_hdr  = (mode == WorkflowMode::HdrSeries);
     Sensitivity sens = static_cast<Sensitivity>(cfg.sensitivity);
@@ -781,7 +824,7 @@ void run_series(WorkflowMode mode, std::vector<MediaFile>& files, const AppConfi
                 std::string detail;
                 if (is_hdr_bracket_series(lumas, exifs, &used_exif, &detail)) {
                     ++groups;
-                    std::wstring sub = dir_series(en, L"hdr", groups);
+                    std::wstring sub = dir_series(cfg.language, L"hdr", groups);
                     std::string label = "hdr_" + std::to_string(groups) + " (" + std::to_string(take) + (en ? " pcs)" : " ks)");
                     cb.log(label + " — " + detail + "\n");
                     for (size_t j = k; j < k + take; ++j) {
@@ -848,7 +891,7 @@ void run_series(WorkflowMode mode, std::vector<MediaFile>& files, const AppConfi
                 int winners = 0;
                 if (is_focus_stack_cluster(fmaps, sens, &max_ratio, &winners)) {
                     ++groups;
-                    std::wstring sub = dir_series(en, L"macro", groups);
+                    std::wstring sub = dir_series(cfg.language, L"macro", groups);
                     std::string label = "macro_" + std::to_string(groups);
                     std::string score_txt = (en ? "match " : "shoda ") + std::to_string(static_cast<int>(std::round(min_ncc_seen * 100.0))) +
                                             (en ? "%, shift " : "%, posun ") + std::to_string(max_sh_seen) +
@@ -899,7 +942,7 @@ void run_series(WorkflowMode mode, std::vector<MediaFile>& files, const AppConfi
         if (link) continue;
         if (k - start >= 3) {
             ++groups;
-            std::wstring sub = dir_series(en, L"panorama", groups);
+            std::wstring sub = dir_series(cfg.language, L"panorama", groups);
             std::string label = "panorama_" + std::to_string(groups);
             cb.log(label + ": " + std::to_string(k - start) + (en ? " shots\n" : " fotek\n"));
             for (size_t j = start; j < k; ++j) {
@@ -937,7 +980,7 @@ WorkflowSummary run_workflow(
     const AppConfig& cfg,
     const WorkflowCallbacks& cb)
 {
-    bool en = (cfg.language == 1);
+    bool en = (cfg.language != 0);
     WorkflowSummary sum;
     ULONGLONG t_start = GetTickCount64();
 
