@@ -69,3 +69,26 @@ g++ -std=c++17 -O2 -Wall -Wextra \
 # Cross-compile standalone Windows x64 executable
 ./build.sh
 ```
+
+On Windows with [MSYS2](https://www.msys2.org/) (**MinGW64** shell):
+```bash
+# Install compiler toolchain
+pacman -S --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
+
+# Run core unit tests
+g++ -std=c++17 -O2 -Wall -Wextra \
+  src/core_json.cpp src/core_vision.cpp src/core_ai_prompts.cpp tests/test_core.cpp \
+  -o tests/test_core.exe && ./tests/test_core.exe
+
+# Build standalone Windows x64 executable
+mkdir -p build
+windres src/app.rc -O coff -o build/app_res.o
+g++ -std=c++17 -O2 -Wall -Wextra -D_WIN32_WINNT=0x0A00 \
+  src/core_json.cpp src/core_vision.cpp src/core_ai_prompts.cpp \
+  src/win_imaging.cpp src/win_http.cpp src/win_fileops.cpp \
+  src/workflows.cpp src/main.cpp build/app_res.o \
+  -o build/FotoFiltrAI.exe \
+  -mwindows -municode -static -static-libgcc -static-libstdc++ -s \
+  -luser32 -lgdi32 -lcomctl32 -lshell32 -lole32 -loleaut32 -luuid \
+  -lwindowscodecs -lwinhttp -lbcrypt -lpropsys -lshlwapi
+```

@@ -105,15 +105,16 @@ static HFONT g_font_mono = nullptr;
 static UINT g_dpi = 96;
 static volatile LONG g_stop = 0;
 static bool g_busy = false;
+static int g_lang_cur = 0;
 static std::wstring g_last_html;
 
 // Control handles for clean WM_SIZE reflow
 static HWND g_gb_folder, g_lbl_path, g_path, g_btn_browse, g_btn_opendir;
-static HWND g_chk_sub, g_chk_dry, g_chk_open_html;
+static HWND g_chk_sub, g_chk_dry, g_chk_gen_reports, g_chk_open_html;
 
 static HWND g_gb_ai, g_lbl_preset, g_ai_preset, g_lbl_url, g_ai_url, g_lbl_key, g_ai_key;
 static HWND g_lbl_model, g_ai_model, g_btn_fetch, g_btn_test;
-static HWND g_lbl_res, g_ai_res, g_lbl_conf, g_ai_conf, g_lbl_sens, g_sens;
+static HWND g_lbl_res, g_ai_res, g_lbl_conf, g_ai_conf, g_lbl_sens, g_sens, g_lbl_lang, g_lang;
 static HWND g_chk_ai_verify, g_chk_no_think;
 
 static HWND g_gb_actions;
