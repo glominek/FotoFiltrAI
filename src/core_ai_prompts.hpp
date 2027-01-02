@@ -83,10 +83,10 @@ std::string build_vision_chat_body(
     const std::vector<std::string>& jpeg_base64_list,
     const AiRequestOptions& opt);
 
-// Prompt builders (strict JSON output, bilingual clarity so small local models excel).
+// Prompt builders (strict JSON output in pure English for maximum local VLM accuracy).
 std::string make_classify_prompt(const std::vector<std::string>& categories);
-std::string make_custom_filter_prompt(const std::string& user_condition_cz);
-std::string make_blur_verify_prompt(double local_score, bool motion_hint);
+std::string make_custom_filter_prompt(const std::string& user_condition);
+std::string make_blur_verify_prompt(double local_score, bool motion_hint, bool dual_crop = false, bool slow_shutter_hint = false);
 std::string make_exposure_verify_prompt(const std::string& local_hint, double mean_luma, double over_pct, double under_pct);
 std::string make_pair_verify_prompt();
 std::string make_best_pick_prompt(size_t count);

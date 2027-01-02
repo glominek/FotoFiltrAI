@@ -153,18 +153,26 @@ std::string make_custom_filter_prompt(const std::string& user_condition_cz) {
            "Be accurate and conservative: set match=true only if the condition is clearly satisfied.";
 }
 
-std::string make_blur_verify_prompt(double local_score, bool motion_hint) {
+std::string make_blur_verify_prompt(double local_score, bool motion_hint, bool dual_crop, bool slow_shutter_hint) {
     char buf[128];
     std::snprintf(buf, sizeof(buf), "%.1f", local_score);
+    std::string images_desc = dual_crop
+        ? "You are given TWO images:\n"
+          "- Image 1: full photo (resized) for overall subject and composition context.\n"
+          "- Image 2: 1:1 (512x512) detail crop of the main/sharpest subject region so you can judge true focus, eye/label/texture sharpness, and motion smear accurately.\n"
+        : "Inspect the MAIN SUBJECT sharpness in this photo carefully.\n";
     std::string hint = motion_hint
-        ? "Note: local edge detector suspected directional motion blur (verify it is NOT sharp straight lines/blinds/architecture)."
-        : "Note: local sharpness score was " + std::string(buf) + " (verify it is NOT intentional bokeh/fog/minimalist soft scene).";
-    return "Inspect the MAIN SUBJECT sharpness in this photo carefully.\n" + hint + "\n"
+        ? "Note: local multi-scale edge detector suspected directional motion blur (verify it is NOT sharp straight lines, blinds, or architecture)."
+        : "Note: local sharpness score was " + std::string(buf) + " (verify it is NOT intentional bokeh, fog, or a minimalist soft scene).";
+    if (slow_shutter_hint) {
+        hint += " EXIF indicates a slow shutter speed relative to focal length without flash — watch carefully for slight camera shake or subject motion blur.";
+    }
+    return images_desc + hint + "\n"
            "Answer ONLY with one valid JSON object, no markdown, no extra text:\n"
-           "{\"is_blurry\": true/false, \"kind\": \"<ostra|pohybove_rozmazani|neostre|bokeh_zamerne>\", "
+           "{\"is_blurry\": true/false, \"kind\": \"<sharp|motion_blur|out_of_focus|intentional_bokeh>\", "
            "\"confidence\": <integer 0-100>, \"reason\": \"<short English explanation max 10 words>\"}\n"
            "Rules:\n"
-           "- If the main subject (person, face, eye, animal, building, flower, object) is sharp and only background/sky is soft, is_blurry MUST be false.\n"
+           "- If the main subject (person, face, eye, animal, text/label, building, flower, object) is crisp in the 1:1 crop/subject area and only background/sky is soft, is_blurry MUST be false.\n"
            "- Set is_blurry=true ONLY if the photo is genuinely spoiled by focus miss, motion blur, or camera shake.";
 }
 
@@ -175,7 +183,7 @@ std::string make_exposure_verify_prompt(const std::string& local_hint, double me
     return "Evaluate whether this photo has a RUINED exposure or an intentional bright/dark scene (snow, beach, white background, night sky, concert, silhouette).\n"
            + std::string(buf) + "\n"
            "Answer ONLY with one valid JSON object, no markdown, no extra text:\n"
-           "{\"is_bad\": true/false, \"kind\": \"<ok|preexponovane|podexponovane|zamerne_svetle|zamerne_tmave>\", "
+           "{\"is_bad\": true/false, \"kind\": \"<ok|overexposed|underexposed|intentional_bright|intentional_dark>\", "
            "\"confidence\": <integer 0-100>, \"reason\": \"<short English explanation max 10 words>\"}\n"
            "Set is_bad=true ONLY if important subject detail is ruined by severe overexposure or underexposure.";
 }
@@ -227,7 +235,7 @@ ClassifyResult parse_classify_reply(const std::string& content, const std::vecto
         r.category = best_cat;
         r.has_text = has_text;
         r.confidence = 65;
-        r.reason = "Parsováno z prostého textu";
+        r.reason = "Parsed from plain text";
         r.ok = true;
     }
     return r;
@@ -261,7 +269,7 @@ BlurVerifyResult parse_blur_reply(const std::string& content) {
         Json j;
         if (json_parse(obj_str, j) && j.is_obj() && j.has("is_blurry")) {
             r.is_blurry = j.get("is_blurry").as_bool(false);
-            r.kind = trim(j.get("kind").as_str(r.is_blurry ? "neostre" : "ostra"));
+            r.kind = trim(j.get("kind").as_str(r.is_blurry ? "out_of_focus" : "sharp"));
             r.confidence = clamp_pct(j.get("confidence").as_num(80.0), 80);
             r.reason = trim(j.get("reason").as_str(""));
             r.ok = true;
@@ -278,7 +286,7 @@ ExposureVerifyResult parse_exposure_reply(const std::string& content) {
         Json j;
         if (json_parse(obj_str, j) && j.is_obj() && j.has("is_bad")) {
             r.is_bad = j.get("is_bad").as_bool(false);
-            r.kind = trim(j.get("kind").as_str(r.is_bad ? "preexponovane" : "ok"));
+            r.kind = trim(j.get("kind").as_str(r.is_bad ? "overexposed" : "ok"));
             r.confidence = clamp_pct(j.get("confidence").as_num(80.0), 80);
             r.reason = trim(j.get("reason").as_str(""));
             r.ok = true;

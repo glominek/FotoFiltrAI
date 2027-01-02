@@ -1,4 +1,4 @@
-# FotoFiltr AI v2.1 (`FotoFiltrAI.exe`)
+# FotoFiltr AI v2.3 (`FotoFiltrAI.exe`)
 
 🌐 [English](../README.md) | [Čeština (CZ)](README.cs.md) | [Español (ES)](README.es.md) | **Русский (RU)** | [日本語 (JP)](README.ja.md)
 
@@ -35,5 +35,34 @@
 
 В Linux с помощью `mingw-w64`:
 ```bash
+# Запуск модульных тестов ядра
+g++ -std=c++17 -O2 -Wall -Wextra \
+  src/core_json.cpp src/core_vision.cpp src/core_ai_prompts.cpp tests/test_core.cpp \
+  -o tests/test_core && ./tests/test_core
+
+# Кросс-компиляция автономного исполняемого файла Windows x64
 ./build.sh
+```
+
+В Windows с помощью [MSYS2](https://www.msys2.org/) (оболочка **MinGW64**):
+```bash
+# Установка компилятора
+pacman -S --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
+
+# Запуск модульных тестов ядра
+g++ -std=c++17 -O2 -Wall -Wextra \
+  src/core_json.cpp src/core_vision.cpp src/core_ai_prompts.cpp tests/test_core.cpp \
+  -o tests/test_core.exe && ./tests/test_core.exe
+
+# Сборка автономного исполняемого файла Windows x64
+mkdir -p build
+windres src/app.rc -O coff -o build/app_res.o
+g++ -std=c++17 -O2 -Wall -Wextra -D_WIN32_WINNT=0x0A00 \
+  src/core_json.cpp src/core_vision.cpp src/core_ai_prompts.cpp \
+  src/win_imaging.cpp src/win_http.cpp src/win_fileops.cpp \
+  src/workflows.cpp src/main.cpp build/app_res.o \
+  -o build/FotoFiltrAI.exe \
+  -mwindows -municode -static -static-libgcc -static-libstdc++ -s \
+  -luser32 -lgdi32 -lcomctl32 -lshell32 -lole32 -loleaut32 -luuid \
+  -lwindowscodecs -lwinhttp -lbcrypt -lpropsys -lshlwapi
 ```

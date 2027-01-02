@@ -248,15 +248,18 @@ void record_report_only(
 
 bool write_reports(const MoveJournal& journal, std::wstring* html_path_out) {
     if (journal.entries.empty()) return false;
+    bool en = (journal.language == 1);
 
     // 1. Write UTF-8 BOM CSV report (timestamped so older reports are never overwritten)
     std::wstring suffix = utf8_to_wide("_" + journal.session_id + "_" + sanitize_folder_name(journal.mode_name, "run"));
-    std::wstring csv_path = journal.root + L"\\_FotoFiltr_report" + suffix + L".csv";
+    std::wstring csv_path = journal.root + (en ? L"\\_FotoFiltr_report" : L"\\_FotoFiltr_report") + suffix + L".csv";
     {
         std::wstring lp = win_long_path(csv_path);
         HANDLE h = CreateFileW(lp.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (h != INVALID_HANDLE_VALUE) {
-            std::string csv = "\xEF\xBB\xBFStav;Akce;Soubor;Skóre;Jistota %;Důvod;Původní cesta;Nová cesta\r\n";
+            std::string csv = en
+                ? "\xEF\xBB\xBFStatus;Action;File;Score;Confidence %;Reason;Source path;New path\r\n"
+                : "\xEF\xBB\xBFStav;Akce;Soubor;Skóre;Jistota %;Důvod;Původní cesta;Nová cesta\r\n";
             for (const auto& e : journal.entries) {
                 csv += csv_escape(e.status) + ";" +
                        csv_escape(e.action) + ";" +
@@ -274,13 +277,13 @@ bool write_reports(const MoveJournal& journal, std::wstring* html_path_out) {
     }
 
     // 2. Write self-contained dark-mode HTML visual gallery (timestamped)
-    std::wstring html_path = journal.root + L"\\_FotoFiltr_galerie" + suffix + L".html";
+    std::wstring html_path = journal.root + (en ? L"\\_FotoFiltr_gallery" : L"\\_FotoFiltr_galerie") + suffix + L".html";
     {
         std::string html;
         html.reserve(8192 + journal.entries.size() * 600);
-        html += "<!DOCTYPE html><html lang='cs'><head><meta charset='UTF-8'>"
+        html += std::string("<!DOCTYPE html><html lang='") + (en ? "en" : "cs") + "'><head><meta charset='UTF-8'>"
                 "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-                "<title>FotoFiltr AI — Přehled (" + html_escape(journal.mode_name) + ")</title>"
+                "<title>FotoFiltr AI — " + (en ? "Overview" : "Přehled") + " (" + html_escape(journal.mode_name) + ")</title>"
                 "<style>"
                 ":root{--bg:#0f1117;--card:#181c26;--border:#272d3d;--text:#e6e9f2;--muted:#8f98ad;--accent:#5b8cff;--ok:#3ecf8e;--warn:#f5a623;--err:#ef5350;}"
                 "*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,sans-serif;padding:20px;}"
@@ -302,28 +305,28 @@ bool write_reports(const MoveJournal& journal, std::wstring* html_path_out) {
                 ".meta{color:var(--muted)}"
                 "a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}"
                 "</style></head><body>"
-                "<h1>FotoFiltr AI — " + html_escape(journal.mode_name) + (journal.dry_run ? " (ZKUŠEBNÍ REŽIM)" : "") + "</h1>"
-                "<div class='sub'>Relace: " + html_escape(journal.session_id) +
-                " • Přesunuto: <b>" + std::to_string(journal.moved_count) + "</b>" +
-                " • Ke kontrole: <b>" + std::to_string(journal.review_count) + "</b>" +
-                " • Ponecháno: <b>" + std::to_string(journal.kept_count) + "</b>" +
-                " • Chyby: <b>" + std::to_string(journal.error_count) + "</b></div>"
+                "<h1>FotoFiltr AI — " + html_escape(journal.mode_name) + (journal.dry_run ? (en ? " (DRY RUN)" : " (ZKUŠEBNÍ REŽIM)") : "") + "</h1>"
+                "<div class='sub'>" + (en ? "Session: " : "Relace: ") + html_escape(journal.session_id) +
+                (en ? " • Moved: <b>" : " • Přesunuto: <b>") + std::to_string(journal.moved_count) + "</b>" +
+                (en ? " • Review: <b>" : " • Ke kontrole: <b>") + std::to_string(journal.review_count) + "</b>" +
+                (en ? " • Kept: <b>" : " • Ponecháno: <b>") + std::to_string(journal.kept_count) + "</b>" +
+                (en ? " • Errors: <b>" : " • Chyby: <b>") + std::to_string(journal.error_count) + "</b></div>"
                 "<div class='bar'>"
-                "<button class='active' onclick=\"flt('all',this)\">Vše (" + std::to_string(journal.entries.size()) + ")</button>"
-                "<button onclick=\"flt('moved',this)\">Přesunuto (" + std::to_string(journal.moved_count) + ")</button>"
-                "<button onclick=\"flt('review',this)\">Ke kontrole (" + std::to_string(journal.review_count) + ")</button>"
-                "<button onclick=\"flt('kept',this)\">Ponecháno (" + std::to_string(journal.kept_count) + ")</button>"
-                "<button onclick=\"flt('error',this)\">Chyby (" + std::to_string(journal.error_count) + ")</button>"
-                "<input id='q' placeholder='Hledat název, akci, důvod…' oninput='apply()'>"
+                "<button class='active' onclick=\"flt('all',this)\">" + (en ? "All (" : "Vše (") + std::to_string(journal.entries.size()) + ")</button>"
+                "<button onclick=\"flt('moved',this)\">" + (en ? "Moved (" : "Přesunuto (") + std::to_string(journal.moved_count) + ")</button>"
+                "<button onclick=\"flt('review',this)\">" + (en ? "Review (" : "Ke kontrole (") + std::to_string(journal.review_count) + ")</button>"
+                "<button onclick=\"flt('kept',this)\">" + (en ? "Kept (" : "Ponecháno (") + std::to_string(journal.kept_count) + ")</button>"
+                "<button onclick=\"flt('error',this)\">" + (en ? "Errors (" : "Chyby (") + std::to_string(journal.error_count) + ")</button>"
+                "<input id='q' placeholder='" + (en ? "Search name, action, reason…" : "Hledat název, akci, důvod…") + "' oninput='apply()'>"
                 "</div><div class='grid' id='grid'>";
 
         for (const auto& e : journal.entries) {
             std::string img_path = (!e.dst_path.empty() && !journal.dry_run) ? e.dst_path : e.src_path;
             std::string furl = to_file_url(img_path);
-            std::string badge_text = (e.status == "moved") ? "Přesunuto"
-                                   : (e.status == "dry_move") ? "Plánovaný přesun"
-                                   : (e.status == "review") ? "Ke kontrole"
-                                   : (e.status == "error") ? "Chyba" : "Ponecháno";
+            std::string badge_text = (e.status == "moved") ? (en ? "Moved" : "Přesunuto")
+                                   : (e.status == "dry_move") ? (en ? "Planned move" : "Plánovaný přesun")
+                                   : (e.status == "review") ? (en ? "Review" : "Ke kontrole")
+                                   : (e.status == "error") ? (en ? "Error" : "Chyba") : (en ? "Kept" : "Ponecháno");
             std::string grp = (e.status == "dry_move") ? "moved" : e.status;
             std::string search_blob = fold_to_ascii_lower(e.filename + " " + e.action + " " + e.reason + " " + e.score_text);
             html += "<div class='card' data-st='" + grp + "' data-q='" + html_escape(search_blob) + "'>"
@@ -334,7 +337,7 @@ bool write_reports(const MoveJournal& journal, std::wstring* html_path_out) {
                     "<div class='name'>" + html_escape(e.filename) + "</div>";
             if (!e.score_text.empty() || e.confidence >= 0) {
                 html += "<div class='meta'>" + html_escape(e.score_text);
-                if (e.confidence >= 0) html += (e.score_text.empty() ? "" : " • ") + std::string("Jistota: ") + std::to_string(e.confidence) + "%";
+                if (e.confidence >= 0) html += (e.score_text.empty() ? "" : " • ") + std::string(en ? "Conf: " : "Jistota: ") + std::to_string(e.confidence) + "%";
                 html += "</div>";
             }
             if (!e.reason.empty()) {

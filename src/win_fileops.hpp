@@ -30,6 +30,7 @@ struct MoveJournal {
     std::string session_id;
     std::string mode_name;
     bool dry_run = false;
+    int language = 0; // 0 = CZ, 1 = EN
     std::vector<ReportEntry> entries;
     int moved_count = 0;
     int review_count = 0;
