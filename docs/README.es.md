@@ -17,7 +17,7 @@ Aplicación moderna e independiente para Windows (un solo archivo `.exe`, sin Py
   - **Macro Focus Stack (mejorado en v2.1):** Detección en dos fases anclada tanto al fotograma anterior como al inicial. Exige encuadre casi idéntico (desplazamiento `<= 3/64`, alta correlación NCC, mismo brillo y proporción, protección antipanorama) y verifica en **todo el grupo** que el enfoque cambie realmente entre al menos 2 planos. Rechaza panorámicas, objetos en movimiento y duplicados borrosos sin dividir la ráfaga.
   - **Panorama:** Detecta secuencias panorámicas horizontales o verticales superpuestas.
   - **HDR:** Agrupa `Auto` o `3 / 5 / 7` fotos con horquillado de exposición.
-- **Seguridad e informes** — **Modo de prueba (Dry-Run)**, carpeta **`_Review`**, función **Deshacer (Undo)** basada en `_FotoFiltr_log.jsonl`, **galería HTML oscura** (`_FotoFiltr_gallery_*.html`) y **reporte CSV** (`_FotoFiltr_report_*.csv`).
+- **Seguridad, idiomas e informes** — La interfaz y las carpetas de salida están disponibles en checo, inglés, español, ruso y japonés (inglés predeterminado); **modo de prueba (Dry-Run)**, carpeta de revisión, función **Deshacer (Undo)** basada en `_FotoFiltr_log.jsonl`, **galería HTML oscura** (`_FotoFiltr_gallery_*.html`) y **reporte CSV** (`_FotoFiltr_report_*.csv`).
 
 ## Inicio rápido
 
@@ -30,6 +30,19 @@ Aplicación moderna e independiente para Windows (un solo archivo `.exe`, sin Py
 3. Abre `FotoFiltrAI.exe`, selecciona tu servidor, pulsa **`Load Models`** y después **`Test AI`**.
 4. Arrastra tu carpeta de fotos a la ventana.
 5. Activa **`Dry-Run`** para la primera prueba y revisa `_FotoFiltr_gallery_*.html`.
+
+## Carpetas de salida
+
+- `_Similares\grupo_0001\...` — fotos similares agrupadas
+- `_Desenfocadas\desenfocadas` / `_Desenfocadas\movimiento` — fotos desenfocadas o movidas
+- `_Exposicion\sobreexpuestas` / `_Exposicion\subexpuestas` — fotos sobreexpuestas o subexpuestas
+- `_Peores\<nombre_de_la_mejor>\` — fotos descartadas de una ráfaga
+- `_Clasificadas\con_texto\<categoria>` / `_Clasificadas\sin_texto\<categoria>` — fotos clasificadas por texto y tema
+- `_Filtro_IA\coinciden` — fotos que coinciden con el filtro personalizado
+- `_Series\macro_xxxx`, `_Series\panoramica_xxxx`, `_Series\hdr_xxxx` — series detectadas
+- `_Revision\...` — resultados inciertos que requieren revisión manual
+
+El idioma se cambia desde la aplicación y se guarda en `FotoFiltrAI.ini`: `Language` (`0` = checo, `1` = inglés, valor predeterminado, `2` = español, `3` = ruso, `4` = japonés).
 
 ## Compilar desde el código fuente
 

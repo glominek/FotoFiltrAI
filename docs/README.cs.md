@@ -17,7 +17,7 @@ Moderní, samostatná Windows aplikace (jeden `.exe` soubor bez nutnosti instala
   - **Makro série (vylepšeno ve v2.1):** Dvoufázová detekce burst sérií ukotvená k **předchozímu i prvnímu snímku série**. Vyžaduje téměř totožný záběr (malý posun `<= 3/64`, vysokou NCC shodu, shodný poměr stran a jas, ochranu proti panoramatům) a kontroluje **napříč celou sérií**, zda se zaostření skutečně posunulo alespoň mezi 2 různými rovinami. Odmítne panoramata hor, pohybující se objekty i globálně rozmazané duplikáty a udrží celou focus-stack sérii pohromadě.
   - **Panorama:** Detekuje překrývající se horizontální/vertikální série (bez rozmazaných snímků).
   - **HDR bracketing:** Seskupí `Auto` nebo `3 / 5 / 7` snímků s odlišným jasem.
-- **Bezpečnost a reporty** — **Zkušební režim (Dry-Run)**, složka **`_Ke_Kontrole`**, tlačítko **`Vrátit přesuny (Undo)`** podle `_FotoFiltr_log.jsonl`, **tmavá HTML vizuální galerie** (`_FotoFiltr_galerie.html`) a **CSV report** (`_FotoFiltr_report.csv`).
+- **Bezpečnost, jazyky a reporty** — UI a výstupní složky jsou dostupné v češtině, angličtině, španělštině, ruštině a japonštině (výchozí jazyk je angličtina); **Zkušební režim (Dry-Run)**, složka **`_Ke_Kontrole`**, tlačítko **`Vrátit přesuny (Undo)`** podle `_FotoFiltr_log.jsonl`, **tmavá HTML vizuální galerie** (`_FotoFiltr_galerie.html`) a **CSV report** (`_FotoFiltr_report.csv`).
 
 ## Rychlý start
 
@@ -39,8 +39,12 @@ Moderní, samostatná Windows aplikace (jeden `.exe` soubor bez nutnosti instala
 - `_Horsi\<nazev_nejlepsi>\` — horší snímky z vybrané série
 - `_Roztridene\s_textem\<kategorie>` a `_Roztridene\bez_textu\<kategorie>` — roztříděné podle textu a tématu
 - `_Filtr_AI\vyhovuje` — fotky odpovídající tvému vlastnímu popisu
-- `_Serie\macro_xxxx`, `_Serie\panorama_xxxx`, `_Serie\hdr_xxxx` — detekované série
+- `_Serie\makro_xxxx`, `_Serie\panorama_xxxx`, `_Serie\hdr_xxxx` — detekované série
 - `_Ke_Kontrole\...` — nejisté případy (jistota AI < nastavené minimum) pro rychlou ruční kontrolu
+
+## Nastavení (`FotoFiltrAI.ini`)
+
+Jazyk UI lze kdykoliv změnit v aplikaci. Hodnoty `Language`: `0` = čeština, `1` = angličtina (výchozí), `2` = španělština, `3` = ruština, `4` = japonština.
 
 ## Kompilace ze zdrojového kódu
 

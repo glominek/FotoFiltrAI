@@ -20,7 +20,7 @@ A modern, standalone Windows desktop application (single `.exe` with no Python o
   - **Panorama:** Requires ≥ 3 sharp overlapping frames verified by **keypoint translation RANSAC** moving consistently in **one axis and direction** (rejects random 2-shot coincidences and direction reversals).
   - **HDR Bracketing:** EXIF-aware validation — when `ExposureBiasValue` or `ExposureTime` is present, requires real exposure stepping (`EV diff >= 0.6` or shutter ratio `>= 1.8×`) at matching focal length & aperture; falls back to strict luminance spread (`>= 32`, step `>= 14`) only when EXIF is missing.
 - **Safety, Language & Reporting**
-  - **UI Language Toggle (`CZ / EN`)** — Switches UI labels, output folder names, and HTML/CSV report headers between Czech and English (persisted as `Language` in `FotoFiltrAI.ini`).
+  - **UI Language Toggle (`CZ / EN / ES / RU / JA`)** — Localizes the UI and output folder names in Czech, English, Spanish, Russian, or Japanese (persisted as `Language` in `FotoFiltrAI.ini`; English is the default).
   - **Toggleable Reports (`GenerateReports`)** — Checkbox to enable/disable HTML gallery and CSV report generation (persisted as `GenerateReports` in `FotoFiltrAI.ini`).
   - **Dry-Run Mode** (preview only, nothing moved)
   - **`_Review` Folder** for low-confidence AI decisions
@@ -54,7 +54,7 @@ A modern, standalone Windows desktop application (single `.exe` with no Python o
 ## Settings (`FotoFiltrAI.ini`)
 
 All UI settings are automatically saved beside `FotoFiltrAI.exe`, including:
-- `Language` (`0` = CZ, `1` = EN)
+- `Language` (`0` = CZ, `1` = EN, `2` = ES, `3` = RU, `4` = JA; default `1` = EN)
 - `GenerateReports` (`1` = write HTML/CSV reports, `0` = skip report generation)
 
 ## Build from Source

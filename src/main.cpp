@@ -105,7 +105,7 @@ static HFONT g_font_mono = nullptr;
 static UINT g_dpi = 96;
 static volatile LONG g_stop = 0;
 static bool g_busy = false;
-static int g_lang_cur = 0;
+static int g_lang_cur = 1;
 static std::wstring g_last_html;
 
 // Control handles for clean WM_SIZE reflow
@@ -127,6 +127,17 @@ static HWND g_btn_stop, g_btn_undo, g_btn_html, g_btn_clear;
 static HWND g_log;
 
 inline int S(int px) { return MulDiv(px, static_cast<int>(g_dpi), 96); }
+
+const wchar_t* tr(int lang, const wchar_t* en, const wchar_t* cz, const wchar_t* es,
+                  const wchar_t* ru, const wchar_t* ja) {
+    switch (lang) {
+        case 0: return cz;
+        case 2: return es;
+        case 3: return ru;
+        case 4: return ja;
+        default: return en;
+    }
+}
 
 std::wstring get_text(HWND h) {
     int len = GetWindowTextLengthW(h);
@@ -164,79 +175,75 @@ HWND mk(const wchar_t* cls, const wchar_t* text, DWORD style, DWORD ex_style, in
 }
 
 void apply_language_ui(int lang) {
+    lang = std::clamp(lang, 0, 4);
     bool en = (lang == 1);
-    g_lang_cur = en ? 1 : 0;
-    SetWindowTextW(g_win, en
-        ? L"FotoFiltr AI v2.3 — Local AI Photo Filtering & Sorting"
-        : L"FotoFiltr AI v2.3 — Filtrování fotek s lokální AI");
+    g_lang_cur = lang;
+    SetWindowTextW(g_win, tr(lang, L"FotoFiltr AI v2.3 — Local AI Photo Filtering & Sorting",
+        L"FotoFiltr AI v2.3 — Filtrování fotek s lokální AI",
+        L"FotoFiltr AI v2.3 — Filtrado y organización de fotos con IA local",
+        L"FotoFiltr AI v2.3 — Фильтрация и сортировка фото с локальным ИИ",
+        L"FotoFiltr AI v2.3 — ローカル AI 写真フィルタリング・整理"));
 
-    SetWindowTextW(g_gb_folder, en ? L"Photo folder (drag & drop supported)" : L"Složka s fotkami (lze sem i přetáhnout)");
-    SetWindowTextW(g_lbl_path, en ? L"Folder:" : L"Složka:");
-    SetWindowTextW(g_btn_browse, en ? L"Browse…" : L"Procházet…");
-    SetWindowTextW(g_btn_opendir, en ? L"Open" : L"Otevřít");
-    SetWindowTextW(g_chk_sub, en ? L"Include subfolders" : L"Zahrnout podsložky");
-    SetWindowTextW(g_chk_dry, en ? L"Dry-run (preview only, no moves)" : L"Zkušební režim (jen náhled, nepřesouvat)");
-    SetWindowTextW(g_chk_gen_reports, en ? L"Generate HTML/CSV reports" : L"Generovat HTML/CSV reporty");
-    SetWindowTextW(g_chk_open_html, en ? L"Open HTML gallery when done" : L"Otevřít HTML galerii po dokončení");
+    SetWindowTextW(g_gb_folder, tr(lang, L"Photo folder (drag & drop supported)", L"Složka s fotkami (lze sem i přetáhnout)", L"Carpeta de fotos (también puedes arrastrar y soltar)", L"Папка с фотографиями (поддерживается перетаскивание)", L"写真フォルダー（ドラッグ＆ドロップ対応）"));
+    SetWindowTextW(g_lbl_path, tr(lang, L"Folder:", L"Složka:", L"Carpeta:", L"Папка:", L"フォルダー:"));
+    SetWindowTextW(g_btn_browse, tr(lang, L"Browse…", L"Procházet…", L"Examinar…", L"Обзор…", L"参照…"));
+    SetWindowTextW(g_btn_opendir, tr(lang, L"Open", L"Otevřít", L"Abrir", L"Открыть", L"開く"));
+    SetWindowTextW(g_chk_sub, tr(lang, L"Include subfolders", L"Zahrnout podsložky", L"Incluir subcarpetas", L"Включая вложенные папки", L"サブフォルダーを含める"));
+    SetWindowTextW(g_chk_dry, tr(lang, L"Dry-run (preview only, no moves)", L"Zkušební režim (jen náhled, nepřesouvat)", L"Simulación (solo vista previa, sin mover archivos)", L"Пробный запуск (только просмотр, без перемещения)", L"ドライラン（プレビューのみ、移動なし）"));
+    SetWindowTextW(g_chk_gen_reports, tr(lang, L"Generate HTML/CSV reports", L"Generovat HTML/CSV reporty", L"Generar informes HTML/CSV", L"Создавать отчеты HTML/CSV", L"HTML/CSV レポートを生成"));
+    SetWindowTextW(g_chk_open_html, tr(lang, L"Open HTML gallery when done", L"Otevřít HTML galerii po dokončení", L"Abrir la galería HTML al terminar", L"Открыть HTML-галерею после завершения", L"完了後に HTML ギャラリーを開く"));
 
-    SetWindowTextW(g_gb_ai, en
-        ? L"Local AI server (OpenAI compatible — LM Studio, Ollama, llama.cpp)"
-        : L"Lokální AI server (OpenAI kompatibilní — LM Studio, Ollama, llama.cpp)");
-    SetWindowTextW(g_lbl_preset, en ? L"Server:" : L"Server:");
+    SetWindowTextW(g_gb_ai, tr(lang, L"Local AI server (OpenAI compatible — LM Studio, Ollama, llama.cpp)", L"Lokální AI server (OpenAI kompatibilní — LM Studio, Ollama, llama.cpp)", L"Servidor de IA local (compatible con OpenAI — LM Studio, Ollama, llama.cpp)", L"Локальный сервер ИИ (совместимый с OpenAI — LM Studio, Ollama, llama.cpp)", L"ローカル AI サーバー（OpenAI 互換 — LM Studio、Ollama、llama.cpp）"));
+    SetWindowTextW(g_lbl_preset, tr(lang, L"Server:", L"Server:", L"Servidor:", L"Сервер:", L"サーバー:"));
     int preset_sel = static_cast<int>(SendMessageW(g_ai_preset, CB_GETCURSEL, 0, 0));
     if (preset_sel < 0) preset_sel = 0;
     SendMessageW(g_ai_preset, CB_RESETCONTENT, 0, 0);
     SendMessageW(g_ai_preset, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"LM Studio (1234)"));
     SendMessageW(g_ai_preset, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Ollama (11434)"));
     SendMessageW(g_ai_preset, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"llama.cpp (8080)"));
-    SendMessageW(g_ai_preset, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(en ? L"Custom URL" : L"Vlastní URL"));
+    SendMessageW(g_ai_preset, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(tr(lang, L"Custom URL", L"Vlastní URL", L"URL personalizada", L"Свой URL", L"カスタム URL")));
     SendMessageW(g_ai_preset, CB_SETCURSEL, preset_sel, 0);
 
-    SetWindowTextW(g_lbl_key, en ? L"API key:" : L"API klíč:");
-    SetWindowTextW(g_btn_fetch, en ? L"Load models" : L"Načíst modely");
-    SetWindowTextW(g_btn_test, en ? L"Test AI" : L"Test AI");
-    SetWindowTextW(g_lbl_res, en ? L"AI size:" : L"Rozlišení AI:");
-    SetWindowTextW(g_lbl_conf, en ? L"Min. conf (%):" : L"Min. jistota (%):");
-    SetWindowTextW(g_lbl_sens, en ? L"Sensitivity:" : L"Citlivost:");
+    SetWindowTextW(g_lbl_key, tr(lang, L"API key:", L"API klíč:", L"Clave API:", L"Ключ API:", L"API キー:"));
+    SetWindowTextW(g_btn_fetch, tr(lang, L"Load models", L"Načíst modely", L"Cargar modelos", L"Загрузить модели", L"モデルを読み込む"));
+    SetWindowTextW(g_btn_test, tr(lang, L"Test AI", L"Test AI", L"Probar IA", L"Проверить ИИ", L"AI をテスト"));
+    SetWindowTextW(g_lbl_model, tr(lang, L"Model:", L"Model:", L"Modelo:", L"Модель:", L"モデル:"));
+    SetWindowTextW(g_lbl_res, tr(lang, L"AI size:", L"Rozlišení AI:", L"Tamaño IA:", L"Размер ИИ:", L"AI 画像サイズ:"));
+    SetWindowTextW(g_lbl_conf, tr(lang, L"Min. conf (%):", L"Min. jistota (%):", L"Conf. mín. (%):", L"Мин. ув. (%):", L"最低信頼度 (%):"));
+    SetWindowTextW(g_lbl_sens, tr(lang, L"Sensitivity:", L"Citlivost:", L"Sens.:", L"Чувств.:", L"感度:"));
 
     int sens_sel = static_cast<int>(SendMessageW(g_sens, CB_GETCURSEL, 0, 0));
     if (sens_sel < 0) sens_sel = 1;
     SendMessageW(g_sens, CB_RESETCONTENT, 0, 0);
-    SendMessageW(g_sens, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(en ? L"Strict (fewer)" : L"Přísná (méně)"));
-    SendMessageW(g_sens, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(en ? L"Balanced" : L"Vyvážená"));
-    SendMessageW(g_sens, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(en ? L"Aggressive" : L"Citlivější"));
+    SendMessageW(g_sens, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(tr(lang, L"Strict (fewer)", L"Přísná (méně)", L"Estricta (menos)", L"Строгая (меньше)", L"厳しめ（少なめ）")));
+    SendMessageW(g_sens, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(tr(lang, L"Balanced", L"Vyvážená", L"Equilibrada", L"Сбалансированная", L"標準")));
+    SendMessageW(g_sens, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(tr(lang, L"Aggressive", L"Citlivější", L"Más sensible", L"Повышенная", L"積極的")));
     SendMessageW(g_sens, CB_SETCURSEL, sens_sel, 0);
 
-    SetWindowTextW(g_lbl_lang, en ? L"Language:" : L"Jazyk:");
-    SetWindowTextW(g_chk_ai_verify, en
-        ? L"Hybrid AI verification (blur dual-crop, exposure, similar, best)"
-        : L"Hybridní AI ověření (rozmazání 2 výřezy, expozice, podobné, nejlepší)");
-    SetWindowTextW(g_chk_no_think, en
-        ? L"Disable thinking mode (faster)"
-        : L"Vypnout thinking režim (rychlejší)");
+    SetWindowTextW(g_lbl_lang, tr(lang, L"Language:", L"Jazyk:", L"Idioma:", L"Язык:", L"言語:"));
+    SetWindowTextW(g_chk_ai_verify, tr(lang, L"Hybrid AI verification (blur dual-crop, exposure, similar, best)", L"Hybridní AI ověření (rozmazání 2 výřezy, expozice, podobné, nejlepší)", L"Verificación híbrida con IA (desenfoque, exposición, similitud y mejor foto)", L"Гибридная проверка ИИ (резкость, экспозиция, похожие и лучший кадр)", L"AI ハイブリッド検証（ぼけ・露出・類似写真・ベストショット）"));
+    SetWindowTextW(g_chk_no_think, tr(lang, L"Disable thinking mode (faster)", L"Vypnout thinking režim (rychlejší)", L"Desactivar el modo de razonamiento (más rápido)", L"Отключить режим рассуждений (быстрее)", L"思考モードを無効化（高速化）"));
 
-    SetWindowTextW(g_gb_actions, en ? L"Filtering & sorting actions" : L"Akce filtrování a třídění");
-    SetWindowTextW(g_btn_exact, en ? L"Exact duplicates" : L"Přesné duplikáty");
-    SetWindowTextW(g_btn_similar, en ? L"Similar photos" : L"Podobné fotky");
-    SetWindowTextW(g_btn_blur, en ? L"Blurry photos" : L"Rozmazané fotky");
-    SetWindowTextW(g_btn_exposure, en ? L"Exposure" : L"Expozice");
-    SetWindowTextW(g_btn_best, en ? L"Pick best" : L"Vybrat nejlepší");
-    SetWindowTextW(g_btn_classify, en ? L"Sort (text + topic)" : L"Třídit (text + téma)");
-    SetWindowTextW(g_btn_macro, en ? L"Macro series" : L"Makro série");
-    SetWindowTextW(g_btn_pano, en ? L"Panorama" : L"Panorama");
-    SetWindowTextW(g_btn_hdr, en ? L"HDR series" : L"HDR série");
-    SetWindowTextW(g_lbl_cats, en ? L"Categories (CSV):" : L"Kategorie (CSV):");
-    SetWindowTextW(g_lbl_custom, en ? L"Custom AI filter:" : L"Vlastní AI filtr:");
-    SetWindowTextW(g_btn_custom, en ? L"Filter by prompt" : L"Filtrovat podle popisu");
+    SetWindowTextW(g_gb_actions, tr(lang, L"Filtering & sorting actions", L"Akce filtrování a třídění", L"Acciones de filtrado y clasificación", L"Фильтрация и сортировка", L"フィルター・整理機能"));
+    SetWindowTextW(g_btn_exact, tr(lang, L"Exact duplicates", L"Přesné duplikáty", L"Duplicados exactos", L"Точные дубликаты", L"完全一致の重複"));
+    SetWindowTextW(g_btn_similar, tr(lang, L"Similar photos", L"Podobné fotky", L"Fotos similares", L"Похожие фото", L"類似写真"));
+    SetWindowTextW(g_btn_blur, tr(lang, L"Blurry photos", L"Rozmazané fotky", L"Fotos borrosas", L"Размытые фото", L"ぼけ・手ブレ写真"));
+    SetWindowTextW(g_btn_exposure, tr(lang, L"Exposure", L"Expozice", L"Exposición", L"Экспозиция", L"露出"));
+    SetWindowTextW(g_btn_best, tr(lang, L"Pick best", L"Vybrat nejlepší", L"Elegir la mejor", L"Выбрать лучший кадр", L"ベストショット選択"));
+    SetWindowTextW(g_btn_classify, tr(lang, L"Sort (text + topic)", L"Třídit (text + téma)", L"Clasificar (texto + tema)", L"Сортировка (текст + тема)", L"分類（テキスト＋テーマ）"));
+    SetWindowTextW(g_btn_macro, tr(lang, L"Macro series", L"Makro série", L"Serie macro", L"Макросерия", L"マクロ撮影シリーズ"));
+    SetWindowTextW(g_btn_pano, tr(lang, L"Panorama", L"Panorama", L"Panorámica", L"Панорама", L"パノラマ"));
+    SetWindowTextW(g_btn_hdr, tr(lang, L"HDR series", L"HDR série", L"Serie HDR", L"HDR-серия", L"HDR シリーズ"));
+    SetWindowTextW(g_lbl_cats, tr(lang, L"Categories (CSV):", L"Kategorie (CSV):", L"Categorías (CSV):", L"Категории (CSV):", L"カテゴリ（CSV）:"));
+    SetWindowTextW(g_lbl_custom, tr(lang, L"Custom AI filter:", L"Vlastní AI filtr:", L"Filtro de IA personalizado:", L"Пользовательский фильтр ИИ:", L"カスタム AI フィルター:"));
+    SetWindowTextW(g_btn_custom, tr(lang, L"Filter by prompt", L"Filtrovat podle popisu", L"Filtrar por descripción", L"Фильтр по описанию", L"プロンプトで絞り込む"));
 
-    SetWindowTextW(g_btn_stop, en ? L"Stop" : L"Zastavit");
-    SetWindowTextW(g_btn_undo, en ? L"Undo last move" : L"Vrátit přesuny (Undo)");
-    SetWindowTextW(g_btn_html, en ? L"Open HTML gallery" : L"Otevřít HTML náhled");
-    SetWindowTextW(g_btn_clear, en ? L"Clear log" : L"Vyčistit log");
+    SetWindowTextW(g_btn_stop, tr(lang, L"Stop", L"Zastavit", L"Detener", L"Остановить", L"停止"));
+    SetWindowTextW(g_btn_undo, tr(lang, L"Undo last move", L"Vrátit přesuny (Undo)", L"Deshacer último movimiento", L"Отменить последнее перемещение", L"最後の移動を元に戻す"));
+    SetWindowTextW(g_btn_html, tr(lang, L"Open HTML gallery", L"Otevřít HTML náhled", L"Abrir galería HTML", L"Открыть HTML-галерею", L"HTML ギャラリーを開く"));
+    SetWindowTextW(g_btn_clear, tr(lang, L"Clear log", L"Vyčistit log", L"Borrar registro", L"Очистить журнал", L"ログを消去"));
     if (!g_busy) {
-        SetWindowTextW(g_status, en
-            ? L"Ready — select or drag & drop a folder into the window."
-            : L"Připraveno — vyber složku nebo ji přetáhni do okna.");
+        SetWindowTextW(g_status, tr(lang, L"Ready — select or drag & drop a folder into the window.", L"Připraveno — vyber složku nebo ji přetáhni do okna.", L"Listo — selecciona o arrastra una carpeta a la ventana.", L"Готово — выберите или перетащите папку в окно.", L"準備完了 — フォルダーを選択するか、ウィンドウにドラッグ＆ドロップしてください。"));
     }
 }
 
@@ -262,7 +269,7 @@ AppConfig read_config_from_ui() {
     c.min_confidence = std::clamp(conf_val, 0, 100);
 
     c.sensitivity = std::clamp(static_cast<int>(SendMessageW(g_sens, CB_GETCURSEL, 0, 0)), 0, 2);
-    c.language = std::clamp(static_cast<int>(SendMessageW(g_lang, CB_GETCURSEL, 0, 0)), 0, 1);
+    c.language = std::clamp(static_cast<int>(SendMessageW(g_lang, CB_GETCURSEL, 0, 0)), 0, 4);
     c.use_ai_verify = (SendMessageW(g_chk_ai_verify, BM_GETCHECK, 0, 0) == BST_CHECKED);
     c.disable_thinking = (SendMessageW(g_chk_no_think, BM_GETCHECK, 0, 0) == BST_CHECKED);
 
@@ -293,7 +300,7 @@ void apply_config_to_ui(const AppConfig& c) {
 
     SetWindowTextW(g_ai_conf, std::to_wstring(c.min_confidence).c_str());
     SendMessageW(g_sens, CB_SETCURSEL, std::clamp(c.sensitivity, 0, 2), 0);
-    SendMessageW(g_lang, CB_SETCURSEL, std::clamp(c.language, 0, 1), 0);
+    SendMessageW(g_lang, CB_SETCURSEL, std::clamp(c.language, 0, 4), 0);
     SendMessageW(g_chk_ai_verify, BM_SETCHECK, c.use_ai_verify ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(g_chk_no_think, BM_SETCHECK, c.disable_thinking ? BST_CHECKED : BST_UNCHECKED, 0);
 
@@ -438,7 +445,7 @@ std::wstring pick_folder_modern(HWND owner, const std::wstring& initial) {
         DWORD opts = 0;
         dlg->GetOptions(&opts);
         dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-        dlg->SetTitle(L"Vyber složku s fotkami");
+        dlg->SetTitle(tr(g_lang_cur, L"Select a photo folder", L"Vyber složku s fotkami", L"Selecciona una carpeta de fotos", L"Выберите папку с фотографиями", L"写真フォルダーを選択"));
         if (!initial.empty()) {
             IShellItem* si = nullptr;
             if (SUCCEEDED(SHCreateItemFromParsingName(initial.c_str(), nullptr, IID_PPV_ARGS(&si))) && si) {
@@ -519,7 +526,10 @@ void start_workflow(WorkflowMode mode) {
 
     DWORD attr = raw.empty() ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(win_long_path(raw).c_str());
     if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
-        MessageBoxW(g_win, L"Vyber prosím existující složku s fotkami.", L"Chybí složka", MB_OK | MB_ICONWARNING);
+        MessageBoxW(g_win,
+            tr(g_lang_cur, L"Please select an existing photo folder.", L"Vyber prosím existující složku s fotkami.", L"Selecciona una carpeta de fotos existente.", L"Выберите существующую папку с фотографиями.", L"写真フォルダーを選択してください。"),
+            tr(g_lang_cur, L"Folder not found", L"Chybí složka", L"No se encontró la carpeta", L"Папка не найдена", L"フォルダーが見つかりません"),
+            MB_OK | MB_ICONWARNING);
         return;
     }
 
@@ -528,7 +538,10 @@ void start_workflow(WorkflowMode mode) {
     save_config(cfg);
 
     if (mode == WorkflowMode::CustomFilter && trim(cfg.custom_prompt).empty()) {
-        MessageBoxW(g_win, L"Zadej nejprve text podmínky pro vlastní AI filtr (např. \"fotky se psem nebo kočkou\").", L"Vlastní AI filtr", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(g_win,
+            tr(g_lang_cur, L"Enter a condition for the custom AI filter first (for example, \"photos with a dog or cat\").", L"Zadej nejprve text podmínky pro vlastní AI filtr (např. \"fotky se psem nebo kočkou\").", L"Primero introduce una condición para el filtro de IA (por ejemplo, \"fotos con un perro o un gato\").", L"Сначала задайте условие для пользовательского фильтра ИИ (например, «фото с собакой или кошкой»).", L"カスタム AI フィルターの条件を入力してください（例:「犬や猫の写真」）。"),
+            tr(g_lang_cur, L"Custom AI filter", L"Vlastní AI filtr", L"Filtro de IA personalizado", L"Пользовательский фильтр ИИ", L"カスタム AI フィルター"),
+            MB_OK | MB_ICONINFORMATION);
         SetFocus(g_custom);
         return;
     }
@@ -606,6 +619,9 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             g_lang = mk(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 0, ID_LANG);
             SendMessageW(g_lang, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Čeština (CZ)"));
             SendMessageW(g_lang, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"English (EN)"));
+            SendMessageW(g_lang, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Español (ES)"));
+            SendMessageW(g_lang, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Русский (RU)"));
+            SendMessageW(g_lang, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"日本語 (JA)"));
 
             g_chk_ai_verify = mk(L"BUTTON", L"Hybridní AI ověření (rozmazání 2 výřezy, expozice, podobné, nejlepší)", BS_AUTOCHECKBOX, 0, ID_CHK_AI_VERIFY);
             g_chk_no_think = mk(L"BUTTON", L"Vypnout thinking režim (rychlejší)", BS_AUTOCHECKBOX, 0, ID_CHK_NO_THINK);
@@ -758,7 +774,7 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             if (id == ID_LANG && code == CBN_SELCHANGE) {
-                int sel = std::clamp(static_cast<int>(SendMessageW(g_lang, CB_GETCURSEL, 0, 0)), 0, 1);
+                int sel = std::clamp(static_cast<int>(SendMessageW(g_lang, CB_GETCURSEL, 0, 0)), 0, 4);
                 apply_language_ui(sel);
                 AppConfig cfg = read_config_from_ui();
                 save_config(cfg);
@@ -788,7 +804,7 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     auto cfg = read_config_from_ui();
                     save_config(cfg);
                     auto* ep = new AiEndpoint{cfg.server_url, cfg.api_key, cfg.model, 15, cfg.disable_thinking, 320, cfg.jpeg_max_side, 85};
-                    SetWindowTextW(g_status, g_lang_cur == 1 ? L"Loading model list…" : L"Načítám seznam modelů…");
+                    SetWindowTextW(g_status, tr(g_lang_cur, L"Loading model list…", L"Načítám seznam modelů…", L"Cargando la lista de modelos…", L"Загрузка списка моделей…", L"モデル一覧を読み込み中…"));
                     HANDLE th = CreateThread(nullptr, 0, fetch_models_thread, ep, 0, nullptr);
                     if (th) CloseHandle(th);
                     return 0;
@@ -797,7 +813,7 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     auto cfg = read_config_from_ui();
                     save_config(cfg);
                     auto* ep = new AiEndpoint{cfg.server_url, cfg.api_key, cfg.model, 15, cfg.disable_thinking, 320, cfg.jpeg_max_side, 85};
-                    SetWindowTextW(g_status, g_lang_cur == 1 ? L"Testing connection to AI server…" : L"Testuji spojení s AI serverem…");
+                    SetWindowTextW(g_status, tr(g_lang_cur, L"Testing connection to AI server…", L"Testuji spojení s AI serverem…", L"Comprobando la conexión con el servidor de IA…", L"Проверка подключения к серверу ИИ…", L"AI サーバーへの接続をテスト中…"));
                     HANDLE th = CreateThread(nullptr, 0, test_ai_thread, ep, 0, nullptr);
                     if (th) CloseHandle(th);
                     return 0;
@@ -814,22 +830,21 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 case ID_BTN_CUSTOM:   start_workflow(WorkflowMode::CustomFilter); return 0;
                 case ID_BTN_STOP:
                     InterlockedExchange(&g_stop, 1);
-                    SetWindowTextW(g_status, g_lang_cur == 1 ? L"Stopping…" : L"Zastavuji…");
+                    SetWindowTextW(g_status, tr(g_lang_cur, L"Stopping…", L"Zastavuji…", L"Deteniendo…", L"Остановка…", L"停止中…"));
                     return 0;
                 case ID_BTN_UNDO: {
                     std::wstring root = get_text(g_path);
                     while (!root.empty() && root.back() == L'\\') root.pop_back();
                     if (root.empty()) {
                         MessageBoxW(h,
-                            g_lang_cur == 1 ? L"Select a folder first." : L"Nejprve vyber složku.",
-                            g_lang_cur == 1 ? L"Undo moves" : L"Vrátit přesuny",
+                            tr(g_lang_cur, L"Select a folder first.", L"Nejprve vyber složku.", L"Primero selecciona una carpeta.", L"Сначала выберите папку.", L"先にフォルダーを選択してください。"),
+                            tr(g_lang_cur, L"Undo moves", L"Vrátit přesuny", L"Deshacer movimientos", L"Отмена перемещений", L"移動を元に戻す"),
                             MB_OK | MB_ICONINFORMATION);
                         return 0;
                     }
                     if (MessageBoxW(h,
-                            g_lang_cur == 1 ? L"Restore files from the last session back to their original locations?"
-                                            : L"Vrátit soubory z poslední relace zpět na původní místa?",
-                            g_lang_cur == 1 ? L"Confirm Undo" : L"Potvrzení Undo",
+                            tr(g_lang_cur, L"Restore files from the last session back to their original locations?", L"Vrátit soubory z poslední relace zpět na původní místa?", L"¿Restaurar los archivos de la última sesión a sus ubicaciones originales?", L"Восстановить файлы последнего сеанса в исходные папки?", L"前回のセッションのファイルを元の場所に戻しますか？"),
+                            tr(g_lang_cur, L"Confirm Undo", L"Potvrzení Undo", L"Confirmar deshacer", L"Подтвердить отмену", L"元に戻すの確認"),
                             MB_YESNO | MB_ICONQUESTION) == IDYES) {
                         std::string summary;
                         undo_last_session(root, summary);
@@ -852,8 +867,8 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             save_config(cfg);
             if (g_busy) {
                 if (MessageBoxW(h,
-                        g_lang_cur == 1 ? L"A task is still running. Really exit?" : L"Úloha ještě běží. Opravdu ukončit program?",
-                        g_lang_cur == 1 ? L"Exit" : L"Ukončení",
+                        tr(g_lang_cur, L"A task is still running. Really exit?", L"Úloha ještě běží. Opravdu ukončit program?", L"Hay una tarea en curso. ¿Seguro que quieres salir?", L"Задача еще выполняется. Действительно выйти?", L"処理中です。本当に終了しますか？"),
+                        tr(g_lang_cur, L"Exit", L"Ukončení", L"Salir", L"Выход", L"終了"),
                         MB_YESNO | MB_ICONWARNING) != IDYES)
                     return 0;
                 InterlockedExchange(&g_stop, 1);

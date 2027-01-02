@@ -30,7 +30,7 @@ struct MoveJournal {
     std::string session_id;
     std::string mode_name;
     bool dry_run = false;
-    int language = 0; // 0 = CZ, 1 = EN
+    int language = 1; // 0 = CZ, 1 = EN, 2 = ES, 3 = RU, 4 = JA
     std::vector<ReportEntry> entries;
     int moved_count = 0;
     int review_count = 0;
@@ -42,8 +42,8 @@ struct AppConfig {
     std::string server_url = "http://127.0.0.1:1234";
     std::string api_key;
     std::string model;
-    std::string categories = "lide, zvirata, priroda, mesto, jidlo, vozidla, dokumenty, screenshoty, ostatni";
-    std::string custom_prompt = "fotky, kde je pes nebo kočka";
+    std::string categories = "people, animals, nature, city, food, vehicles, documents, screenshots, other";
+    std::string custom_prompt = "photos with a dog or cat";
     std::string last_folder;
     int ai_preset = 0;      // 0=LM Studio, 1=Ollama, 2=llama.cpp, 3=Vlastní
     int jpeg_max_side = 768;
@@ -56,7 +56,7 @@ struct AppConfig {
     bool disable_thinking = true;
     bool open_html_after = true;
     bool generate_reports = true;
-    int language = 0;       // 0=Čeština (CZ), 1=English (EN)
+    int language = 1;       // 0=Czech, 1=English, 2=Spanish, 3=Russian, 4=Japanese
 };
 
 // Returns true if folder name is one of our generated output folders.
