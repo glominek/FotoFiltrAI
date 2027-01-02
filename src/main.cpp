@@ -106,6 +106,7 @@ static UINT g_dpi = 96;
 static volatile LONG g_stop = 0;
 static bool g_busy = false;
 static int g_lang_cur = 1;
+static bool g_log_has_activity = false;
 static std::wstring g_last_html;
 
 // Control handles for clean WM_SIZE reflow
@@ -161,10 +162,92 @@ void append_log(const std::wstring& line_w) {
     int end = GetWindowTextLengthW(g_log);
     SendMessageW(g_log, EM_SETSEL, end, end);
     SendMessageW(g_log, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(crlf.c_str()));
+    g_log_has_activity = true;
 }
 
 void append_log_utf8(const std::string& s) {
     append_log(utf8_to_wide(s));
+}
+
+const wchar_t* default_categories(int lang) {
+    return tr(lang,
+        L"people, animals, nature, city, food, vehicles, documents, screenshots, other",
+        L"lide, zvirata, priroda, mesto, jidlo, vozidla, dokumenty, screenshoty, ostatni",
+        L"personas, animales, naturaleza, ciudad, comida, vehiculos, documentos, capturas, otros",
+        L"люди, животные, природа, город, еда, транспорт, документы, скриншоты, другое",
+        L"人物, 動物, 自然, 街並み, 食べ物, 乗り物, 書類, スクリーンショット, その他");
+}
+
+const wchar_t* default_custom_prompt(int lang) {
+    return tr(lang,
+        L"photos with a dog or cat",
+        L"fotky, kde je pes nebo kočka",
+        L"fotos con un perro o un gato",
+        L"фото с собакой или кошкой",
+        L"犬や猫が写っている写真");
+}
+
+bool is_default_categories(const std::wstring& s) {
+    if (s.empty()) return true;
+    for (int i = 0; i <= 4; ++i) {
+        if (s == default_categories(i)) return true;
+    }
+    return false;
+}
+
+bool is_default_custom_prompt(const std::wstring& s) {
+    if (s.empty()) return true;
+    for (int i = 0; i <= 4; ++i) {
+        if (s == default_custom_prompt(i)) return true;
+    }
+    return false;
+}
+
+const wchar_t* startup_banner(int lang) {
+    return tr(lang,
+        L"FotoFiltr AI v2.4 ready.\n"
+        L"Tips for accurate results:\n"
+        L"  • Start a server in LM Studio / Ollama and load a vision model (e.g. Gemma 4, Qwen3-VL, Qwen3.5).\n"
+        L"  • Click \"Load models\" and then \"Test AI\" to verify the connection.\n"
+        L"  • Try checking \"Dry-run\" first — nothing is moved and an interactive HTML gallery opens.\n"
+        L"  • Uncertain photos (below \"Min. confidence %\") are safely moved to _Review.\n\n",
+        L"FotoFiltr AI v2.4 připraven.\n"
+        L"Tipy pro přesné výsledky:\n"
+        L"  • V LM Studio / Ollama spusť server a načti vision model (např. Gemma 4, Qwen3-VL, Qwen3.5).\n"
+        L"  • Klikni na \"Načíst modely\" a pak \"Test AI\" pro kontrolu spojení.\n"
+        L"  • Zkus nejdřív zaškrtnout \"Zkušební režim\" — nic se nepřesune a otevře se přehledná HTML galerie.\n"
+        L"  • Nejisté fotky (pod \"Min. jistota %\") se přesouvají bezpečně do _Ke_Kontrole.\n\n",
+        L"FotoFiltr AI v2.4 listo.\n"
+        L"Consejos para resultados precisos:\n"
+        L"  • Inicia el servidor en LM Studio / Ollama y carga un modelo de visión (p. ej. Gemma 4, Qwen3-VL, Qwen3.5).\n"
+        L"  • Haz clic en \"Cargar modelos\" y luego en \"Probar IA\" para verificar la conexión.\n"
+        L"  • Prueba primero con \"Simulación\" — no se moverá nada y se abrirá la galería HTML.\n"
+        L"  • Las fotos dudosas (debajo de \"Confianza mín. %\") se mueven de forma segura a _Revision.\n\n",
+        L"FotoFiltr AI v2.4 готов к работе.\n"
+        L"Советы для точных результатов:\n"
+        L"  • Запустите сервер в LM Studio / Ollama и загрузите vision-модель (например, Gemma 4, Qwen3-VL, Qwen3.5).\n"
+        L"  • Нажмите «Загрузить модели», а затем «Проверить ИИ» для проверки соединения.\n"
+        L"  • Сначала включите «Пробный запуск» — файлы не перемещаются, откроется HTML-галерея.\n"
+        L"  • Сомнительные фото (ниже «Мин. уверенность %») безопасно перемещаются в _На_проверку.\n\n",
+        L"FotoFiltr AI v2.4 の準備が完了しました。\n"
+        L"高精度な結果を得るヒント:\n"
+        L"  • LM Studio / Ollama でサーバーを起動し、ビジョンモデル（Gemma 4、Qwen3-VL、Qwen3.5 など）を読み込んでください。\n"
+        L"  • 「モデルを読み込む」→「AI をテスト」をクリックして接続を確認してください。\n"
+        L"  • 初回は「ドライラン」を有効にしてください — ファイルは移動せず、HTML ギャラリーが開きます。\n"
+        L"  • 不確かな写真（「最小信頼度 %」未満）は安全に _要確認 へ移動されます。\n\n");
+}
+
+void set_startup_banner(int lang) {
+    if (!g_log) return;
+    std::wstring line_w = startup_banner(lang);
+    std::wstring crlf;
+    crlf.reserve(line_w.size() + 16);
+    for (wchar_t ch : line_w) {
+        if (ch == L'\n') crlf.push_back(L'\r');
+        crlf.push_back(ch);
+    }
+    SetWindowTextW(g_log, crlf.c_str());
+    g_log_has_activity = false;
 }
 
 HWND mk(const wchar_t* cls, const wchar_t* text, DWORD style, DWORD ex_style, int id, HFONT font = nullptr) {
@@ -176,13 +259,21 @@ HWND mk(const wchar_t* cls, const wchar_t* text, DWORD style, DWORD ex_style, in
 
 void apply_language_ui(int lang) {
     lang = std::clamp(lang, 0, 4);
-    bool en = (lang == 1);
     g_lang_cur = lang;
-    SetWindowTextW(g_win, tr(lang, L"FotoFiltr AI v2.3 — Local AI Photo Filtering & Sorting",
-        L"FotoFiltr AI v2.3 — Filtrování fotek s lokální AI",
-        L"FotoFiltr AI v2.3 — Filtrado y organización de fotos con IA local",
-        L"FotoFiltr AI v2.3 — Фильтрация и сортировка фото с локальным ИИ",
-        L"FotoFiltr AI v2.3 — ローカル AI 写真フィルタリング・整理"));
+    SetWindowTextW(g_win, tr(lang, L"FotoFiltr AI v2.4 — Local AI Photo Filtering & Sorting",
+        L"FotoFiltr AI v2.4 — Filtrování fotek s lokální AI",
+        L"FotoFiltr AI v2.4 — Filtrado y organización de fotos con IA local",
+        L"FotoFiltr AI v2.4 — Фильтрация и сортировка фото с локальным ИИ",
+        L"FotoFiltr AI v2.4 — ローカル AI 写真フィルタリング・整理"));
+    if (g_cats && is_default_categories(get_text(g_cats))) {
+        SetWindowTextW(g_cats, default_categories(lang));
+    }
+    if (g_custom && is_default_custom_prompt(get_text(g_custom))) {
+        SetWindowTextW(g_custom, default_custom_prompt(lang));
+    }
+    if (g_log && !g_log_has_activity) {
+        set_startup_banner(lang);
+    }
 
     SetWindowTextW(g_gb_folder, tr(lang, L"Photo folder (drag & drop supported)", L"Složka s fotkami (lze sem i přetáhnout)", L"Carpeta de fotos (también puedes arrastrar y soltar)", L"Папка с фотографиями (поддерживается перетаскивание)", L"写真フォルダー（ドラッグ＆ドロップ対応）"));
     SetWindowTextW(g_lbl_path, tr(lang, L"Folder:", L"Složka:", L"Carpeta:", L"Папка:", L"フォルダー:"));
@@ -669,12 +760,7 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (argv && argc > 1) SetWindowTextW(g_path, argv[1]);
             if (argv) LocalFree(argv);
 
-            append_log(L"FotoFiltr AI v2.0 připraven.\n"
-                       L"Tipy pro přesné výsledky:\n"
-                       L"  • V LM Studio / Ollama spusť server a načti vision model (např. Qwen2.5-VL, Qwen3-VL, Gemma 3).\n"
-                       L"  • Klikni na \"Načíst modely\" a pak \"Test AI\" pro kontrolu spojení.\n"
-                       L"  • Zkus nejdřív zaškrtnout \"Zkušební režim\" — nic se nepřesune a otevře se přehledná HTML galerie.\n"
-                       L"  • Nejisté fotky (pod \"Min. jistota %\") se přesouvají bezpečně do _Ke_Kontrole.\n\n");
+            set_startup_banner(g_lang_cur);
 
             set_busy(false);
             RECT rc{};
