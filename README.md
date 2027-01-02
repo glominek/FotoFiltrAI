@@ -13,7 +13,7 @@ A modern, standalone Windows desktop application (single `.exe` with no Python o
 - **Dual-Crop AI Blur Verification** — Sends **two images** to the local VLM for flagged/borderline photos: (1) the resized full photo and (2) a true **1:1 `512×512` sharpest-tile/subject crop** so small local models can judge eye, text, and texture sharpness accurately.
 - **Exposure Analysis** — Full 256-bin luminance histogram + per-channel RGB clipping + high-key/low-key protection (snow, night, silhouettes) + optional AI verification.
 - **Pick Best Shot** — Groups burst sequences, scores local sharpness/exposure/dynamic range, and optionally runs a **multi-image AI jury (2–6 photos at once)** to choose the best shot (open eyes, crisp subject, natural expression).
-- **AI Classification (`Text + Topic`)** — Pure English JSON prompts for maximum local model accuracy with `<think>...</think>` stripping, confidence score (`0–100%`), customizable categories, and safe routing of low-confidence results to `_Ke_Kontrole` / `_Review`.
+- **AI Classification (`Text + Topic`)** — Pure English JSON prompts for maximum local model accuracy with `<think>...</think>` stripping, confidence score (`0–100%`), customizable categories, and safe routing of low-confidence results to `_Review`.
 - **Custom AI Filter** — Filter photos using any natural-language condition (e.g. *"photos with a dog or cat"*, *"receipts"*, *"closed eyes"*).
 - **Series Detection (`Macro Focus Stack` / `Panorama` / `HDR`)**
   - **Macro Focus Stack:** Two-stage burst detection using **sub-second EXIF timestamps** anchored to **both** the previous frame and the cluster start frame. Requires at least 6 shots, tight near-identical framing (small shift `<= 3/64`, high NCC, matching aspect & brightness, anti-panorama pan guard), and verifies across the **entire burst cluster** that focus genuinely shifts across at least 2 distinct planes.
@@ -23,9 +23,9 @@ A modern, standalone Windows desktop application (single `.exe` with no Python o
   - **UI Language Toggle (`CZ / EN`)** — Switches UI labels, output folder names, and HTML/CSV report headers between Czech and English (persisted as `Language` in `FotoFiltrAI.ini`).
   - **Toggleable Reports (`GenerateReports`)** — Checkbox to enable/disable HTML gallery and CSV report generation (persisted as `GenerateReports` in `FotoFiltrAI.ini`).
   - **Dry-Run Mode** (preview only, nothing moved)
-  - **`_Ke_Kontrole` / `_Review` Folder** for low-confidence AI decisions
+  - **`_Review` Folder** for low-confidence AI decisions
   - **Undo Last Session** via `_FotoFiltr_log.jsonl`
-  - **Dark-mode Interactive HTML Gallery** (`_FotoFiltr_galerie_*.html` / `_FotoFiltr_gallery_*.html`) with thumbnails, status filters, and live search
+  - **Dark-mode Interactive HTML Gallery** (`_FotoFiltr_gallery_*.html`) with thumbnails, status filters, and live search
   - **Excel-friendly UTF-8 CSV Report** (`_FotoFiltr_report_*.csv`)
 
 ## Quick Start
@@ -36,20 +36,20 @@ A modern, standalone Windows desktop application (single `.exe` with no Python o
    - **Gemma 4 26B A4B (QAT Q4)** (`~14.2 GB`, highest quality MoE that fits 16 GB VRAM)
    - **Qwen3.5 9B** (`~7 GB`, excellent OCR for receipts/documents & multilingual text)
    - **Qwen3-VL 8B** (`~6–8 GB`, strong dedicated vision model)
-3. Open `FotoFiltrAI.exe`, pick a server preset (`LM Studio`, `Ollama`, `llama.cpp`, or custom URL), click **`Načíst modely`** (Load Models), then **`Test AI`**.
+3. Open `FotoFiltrAI.exe`, pick a server preset (`LM Studio`, `Ollama`, `llama.cpp`, or custom URL), click **`Load Models`**, then **`Test AI`**.
 4. Select or drag & drop a photo folder into the window.
-5. Keep **`Zkušební režim` (Dry-Run)** checked for your first test — when finished, the HTML gallery opens automatically so you can inspect every decision, score, and AI reason.
+5. Keep **`Dry-Run`** checked for your first test — when finished, the HTML gallery opens automatically so you can inspect every decision, score, and AI reason.
 
-## Output Folders (CZ / EN)
+## Output Folders
 
-- `_Podobne\skupina_0001\...` / `_Similar\group_0001\...` — grouped similar photos
-- `_Rozmazane\rozmazane` / `_Rozmazane\pohybove` (EN: `_Blurry\blurry` / `_Blurry\motion`) — blurry / motion-blurred photos
-- `_Expozice\preexponovane` / `_Expozice\podexponovane` (EN: `_Exposure\overexposed` / `_Exposure\underexposed`) — overexposed / underexposed photos
-- `_Horsi\<best_filename>\` / `_Worse\<best_filename>\` — rejected shots from burst series
-- `_Roztridene\s_textem\<category>` / `_Roztridene\bez_textu\<category>` (EN: `_Sorted\with_text\<category>` / `_Sorted\no_text\<category>`) — classified by readable text & topic
-- `_Filtr_AI\vyhovuje` / `_AI_Filter\matched` — photos matching your custom AI prompt
-- `_Serie\macro_xxxx`, `_Serie\panorama_xxxx`, `_Serie\hdr_xxxx` (EN: `_Series\...`) — detected series
-- `_Ke_Kontrole\...` / `_Review\...` — uncertain results (below minimum AI confidence) for quick manual review
+- `_Similar\group_0001\...` — grouped similar photos
+- `_Blurry\blurry` / `_Blurry\motion` — blurry / motion-blurred photos
+- `_Exposure\overexposed` / `_Exposure\underexposed` — overexposed / underexposed photos
+- `_Worse\<best_filename>\` — rejected shots from burst series
+- `_Sorted\with_text\<category>` / `_Sorted\no_text\<category>` — classified by readable text & topic
+- `_AI_Filter\matched` — photos matching your custom AI prompt
+- `_Series\macro_xxxx`, `_Series\panorama_xxxx`, `_Series\hdr_xxxx` — detected series
+- `_Review\...` — uncertain results (below minimum AI confidence) for quick manual review
 
 ## Settings (`FotoFiltrAI.ini`)
 
